@@ -1,0 +1,86 @@
+id: org.polyfrost.OneClient
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: oneclient_app
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-download:ro
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
+
+modules:
+  # some old versions of mc require this
+  - modules/xrandr.yaml
+
+    # taken from https://github.com/flathub/com.moulberry.PandoraLauncher (lol), should speed up compiling :pray:
+  - modules/sccache.yaml
+
+
+  - name: oneclient
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/oneclient/cargo
+        CARGO_NET_OFFLINE: 'true'
+        RUSTC_WRAPPER: /app/bin/sccache
+        SCCACHE_DIR: /run/ccache/sccache/
+        SKIA_BINARIES_URL: 'file:///run/build/oneclient/skia-binaries.tar.gz'
+    sources:
+      - type: git
+        url: https://github.com/Polyfrost/OneLauncher.git
+        tag: oneclient-2.12.0
+        commit: 0da930e2bb99784e4715396252f1b51f6529af25
+        x-checker-data:
+          type: github
+          repo: Polyfrost/OneLauncher
+      - cargo-sources.json
+
+        # todo: currently doesnt update with the rest of the dependencies cause i dont really know how to do it properly...
+      - type: file
+        url: https://github.com/marc2332/rust-skia/releases/download/0.104.0/skia-binaries-746613b43b596b9d2114-x86_64-unknown-linux-gnu-egl-ganesh-gl-jpegd-jpege-svg-textlayout-vulkan-wayland-webpd-webpe-x11.tar.gz
+        sha256: dc12448643e1a87e903a5a0bf142f772e78e4b783fe7aabc5e79fdb050f7c03c
+        dest-filename: skia-binaries.tar.gz
+        only-arches:
+          - x86_64
+    
+      - type: file
+        url: https://github.com/marc2332/rust-skia/releases/download/0.104.0/skia-binaries-746613b43b596b9d2114-aarch64-unknown-linux-gnu-egl-ganesh-gl-jpegd-jpege-svg-textlayout-vulkan-wayland-webpd-webpe-x11.tar.gz
+        sha256: ad1409ccf4005df85d9dfa365fdbbeb63b0d35b039ff5d726755a886f91211ea
+        dest-filename: skia-binaries.tar.gz
+        only-arches:
+          - aarch64
+
+      - type: file
+        path: org.polyfrost.OneClient.desktop
+
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo build --offline --release --all-features -p oneclient_app
+      - install -D org.polyfrost.OneClient.desktop -t "$FLATPAK_DEST"/share/applications/
+      - install -Dm644 distribution/flatpak/org.polyfrost.OneClient.metainfo.xml -t "$FLATPAK_DEST"/share/metainfo/
+      - |
+        for icon in 32 64 128 512; do
+          install -D packages/oneclient_app/icons/${icon}x${icon}.png \
+            "$FLATPAK_DEST"/share/icons/hicolor/${icon}x${icon}/apps/$FLATPAK_ID.png
+        done
+      - install -Dm755 target/release/oneclient_app -t /app/bin
+
+      # - install -Dm755 usr/bin/oneclient_app -t /app/bin
+      # - |
+      #   for dir in usr/share/icons/hicolor/*/; do
+      #     size=$(basename "$dir" | cut -d@ -f1)
+      #     install -Dm644 "$dir/apps/oneclient_app.png" "/app/share/icons/hicolor/$size/apps/$FLATPAK_ID.png"
+      #   done
+      # - sed -e "s|^Exec=.*|Exec=oneclient_app %u|" -e "s|^Icon=.*|Icon=$FLATPAK_ID|" usr/share/applications/oneclient_app.desktop > $FLATPAK_ID.desktop
+      # - echo "MimeType=x-scheme-handler/oneclient;" >> $FLATPAK_ID.desktop
+      # - install -Dm644 $FLATPAK_ID.desktop -t /app/share/applications
+      # - install -Dm644 $FLATPAK_ID.metainfo.xml -t /app/share/metainfo

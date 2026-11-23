@@ -1,0 +1,55 @@
+name: Auto update cargo-sources.yaml
+
+on:
+  push:
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Setup environment variables
+        run: |
+          echo "FLATPAK_BUILDER_TOOLS_DIR=/tmp/flatpak-builder-tools" >> $GITHUB_ENV
+          APP_TAG="$(yq -r '.modules[] | select(.name == "oneclient") | .sources[] | select(.type == "git") | .tag' org.polyfrost.OneClient.yaml)"
+          if [ -z "$APP_TAG" ] || [ "$APP_TAG" = "null" ]; then
+            echo "Failed to extract tag from org.polyfrost.OneClient.yaml" >&2
+            exit 1
+          fi
+          echo "APP_TAG=$APP_TAG" >> $GITHUB_ENV
+
+      - name: Setup flatpak-builder-tools
+        run: |
+          git clone --depth=1 https://github.com/flatpak/flatpak-builder-tools ${FLATPAK_BUILDER_TOOLS_DIR}
+          pip install --user tomlkit aiohttp pipx
+
+          cd ${FLATPAK_BUILDER_TOOLS_DIR}/cargo
+
+          pipx run poetry install
+
+
+      - name: Update cargo generated sources
+        run: |
+          git clone https://github.com/Polyfrost/OneLauncher.git --depth=1 --branch=${APP_TAG} /tmp/app
+
+          cd ${FLATPAK_BUILDER_TOOLS_DIR}/cargo
+          pipx run poetry env activate
+          python3 flatpak-cargo-generator.py /tmp/app/Cargo.lock -o cargo-sources.json
+
+      - name: Commit updates
+        run: |
+          set -e
+
+          [[ ! $(git status --porcelain) ]] && exit 0
+
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
+          git config user.name "Workflow trigger"
+
+          git add cargo-sources.json
+          git commit -m 'Update generated sources'
+
+          git push https://${GITHUB_ACTOR}:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}
