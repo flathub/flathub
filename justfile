@@ -10,3 +10,10 @@ build-install:
 
 build:
     flatpak run org.flatpak.Builder build --repo=repo org.polyfrost.OneClient.yaml --ccache --install-deps-from=flathub --force-clean
+
+lint:
+    flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions --debug repo repo
+
+setup:
+    flatpak install -y flathub org.flatpak.Builder
+    flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
