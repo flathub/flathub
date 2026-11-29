@@ -1,0 +1,200 @@
+diff --git a/common/cpp/include/flutter_frame_capturer.h b/common/cpp/include/flutter_frame_capturer.h
+index 41e9a65..f99b937 100644
+--- a/common/cpp/include/flutter_frame_capturer.h
++++ b/common/cpp/include/flutter_frame_capturer.h
+@@ -20,14 +20,23 @@ class FlutterFrameCapturer
+ 
+   virtual void OnFrame(scoped_refptr<RTCVideoFrame> frame) override;
+ 
++#if defined(__linux__) && !defined(__ANDROID__)
++  static void CaptureFrameAsync(RTCVideoTrack* track, std::string path,
++                                std::unique_ptr<MethodResultProxy> result);
++#else
+   void CaptureFrame(std::unique_ptr<MethodResultProxy> result);
++#endif
+ 
+  private:
++#if defined(__linux__) && !defined(__ANDROID__)
++  scoped_refptr<RTCVideoTrack> track_;
++#else
+   RTCVideoTrack* track_;
++  volatile bool catch_frame_;
++#endif
+   std::string path_;
+   std::mutex mutex_;
+   scoped_refptr<RTCVideoFrame> frame_;
+-  volatile bool catch_frame_;
+ 
+   bool SaveFrame();
+ };
+diff --git a/common/cpp/src/flutter_frame_capturer.cc b/common/cpp/src/flutter_frame_capturer.cc
+index 4d0026d..795c916 100644
+--- a/common/cpp/src/flutter_frame_capturer.cc
++++ b/common/cpp/src/flutter_frame_capturer.cc
+@@ -5,6 +5,10 @@
+ #include "flutter_frame_capturer.h"
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <vector>
++#if defined(__linux__) && !defined(__ANDROID__)
++#include <glib.h>
++#endif
+ #include "svpng.hpp"
+ 
+ namespace flutter_webrtc_plugin {
+@@ -16,14 +20,68 @@ FlutterFrameCapturer::FlutterFrameCapturer(RTCVideoTrack* track,
+ }
+ 
+ void FlutterFrameCapturer::OnFrame(scoped_refptr<RTCVideoFrame> frame) {
++#if defined(__linux__) && !defined(__ANDROID__)
++  std::lock_guard<std::mutex> lock(mutex_);
++#endif
+   if (frame_ != nullptr) {
+     return;
+   }
+ 
+   frame_ = frame.get()->Copy();
++#if !defined(__linux__) || defined(__ANDROID__)
+   catch_frame_ = true;
++#endif
+ }
+ 
++#if defined(__linux__) && !defined(__ANDROID__)
++void FlutterFrameCapturer::CaptureFrameAsync(
++    RTCVideoTrack* track, std::string path,
++    std::unique_ptr<MethodResultProxy> result) {
++  struct PendingCapture {
++    PendingCapture(RTCVideoTrack* track, std::string path,
++                   std::unique_ptr<MethodResultProxy> result)
++        : capturer(track, std::move(path)),
++          result(std::move(result)),
++          deadline(g_get_monotonic_time() + 30 * G_USEC_PER_SEC) {
++      capturer.track_->AddRenderer(&capturer);
++    }
++
++    ~PendingCapture() { capturer.track_->RemoveRenderer(&capturer); }
++
++    FlutterFrameCapturer capturer;
++    std::unique_ptr<MethodResultProxy> result;
++    const gint64 deadline;
++  };
++
++  // The Wayland portal needs the GTK main loop to finish setting up capture.
++  // Yield to that loop while the WebRTC renderer waits for its first frame.
++  g_timeout_add_full(
++      G_PRIORITY_DEFAULT, 25,
++      [](gpointer data) -> gboolean {
++        auto& capture = *static_cast<PendingCapture*>(data);
++        bool has_frame;
++        {
++          std::lock_guard<std::mutex> lock(capture.capturer.mutex_);
++          has_frame = capture.capturer.frame_ != nullptr;
++        }
++        if (!has_frame && g_get_monotonic_time() < capture.deadline) {
++          return G_SOURCE_CONTINUE;
++        }
++        if (!has_frame) {
++          capture.result->Error("captureFrame",
++                                "Timed out waiting for a video frame");
++        } else if (capture.capturer.SaveFrame()) {
++          capture.result->Success();
++        } else {
++          capture.result->Error("captureFrame",
++                                "Cannot save the frame as a PNG file");
++        }
++        return G_SOURCE_REMOVE;
++      },
++      new PendingCapture(track, std::move(path), std::move(result)),
++      [](gpointer data) { delete static_cast<PendingCapture*>(data); });
++}
++#else
+ void FlutterFrameCapturer::CaptureFrame(
+     std::unique_ptr<MethodResultProxy> result) {
+   mutex_.lock();
+@@ -49,6 +107,7 @@ void FlutterFrameCapturer::CaptureFrame(
+     result_ptr->Error("1", "Cannot save the frame as .png file");
+   }
+ }
++#endif
+ 
+ bool FlutterFrameCapturer::SaveFrame() {
+   if (frame_ == nullptr) {
+@@ -58,9 +117,10 @@ bool FlutterFrameCapturer::SaveFrame() {
+   int width = frame_.get()->width();
+   int height = frame_.get()->height();
+   int bytes_per_pixel = 4;
+-  uint8_t* pixels = new uint8_t[width * height * bytes_per_pixel];
++  std::vector<uint8_t> pixels(static_cast<size_t>(width) * height *
++                              bytes_per_pixel);
+ 
+-  frame_.get()->ConvertToARGB(RTCVideoFrame::Type::kABGR, pixels,
++  frame_.get()->ConvertToARGB(RTCVideoFrame::Type::kABGR, pixels.data(),
+                               /* unused */ -1, width, height);
+ 
+   FILE* file = fopen(path_.c_str(), "wb");
+@@ -68,7 +128,7 @@ bool FlutterFrameCapturer::SaveFrame() {
+     return false;
+   }
+ 
+-  svpng(file, width, height, pixels, 1);
++  svpng(file, width, height, pixels.data(), 1);
+   fclose(file);
+   return true;
+ }
+diff --git a/common/cpp/src/flutter_peerconnection.cc b/common/cpp/src/flutter_peerconnection.cc
+index 431ca82..c245644 100644
+--- a/common/cpp/src/flutter_peerconnection.cc
++++ b/common/cpp/src/flutter_peerconnection.cc
+@@ -921,8 +921,12 @@ void FlutterPeerConnection::CaptureFrame(
+     RTCVideoTrack* track,
+     std::string path,
+     std::unique_ptr<MethodResultProxy> result) {
++#if defined(__linux__) && !defined(__ANDROID__)
++  FlutterFrameCapturer::CaptureFrameAsync(track, std::move(path), std::move(result));
++#else
+   FlutterFrameCapturer capturer(track, path);
+   capturer.CaptureFrame(std::move(result));
++#endif
+ }
+ 
+ scoped_refptr<RTCRtpTransceiver> FlutterPeerConnection::getRtpTransceiverById(
+diff --git a/lib/src/native/media_stream_track_impl.dart b/lib/src/native/media_stream_track_impl.dart
+index e5c714f..39196ee 100644
+--- a/lib/src/native/media_stream_track_impl.dart
++++ b/lib/src/native/media_stream_track_impl.dart
+@@ -85,18 +85,23 @@ class MediaStreamTrackNative extends MediaStreamTrack {
+ 
+   @override
+   Future<ByteBuffer> captureFrame() async {
+-    var filePath = await getTemporaryDirectory();
+-    await WebRTC.invokeMethod(
+-      'captureFrame',
+-      <String, dynamic>{
+-        'trackId': _trackId,
+-        'peerConnectionId': _peerConnectionId,
+-        'path': '${filePath.path}/captureFrame.png'
+-      },
+-    );
+-    return File('${filePath.path}/captureFrame.png')
+-        .readAsBytes()
+-        .then((value) => value.buffer);
++    final temporaryDirectory = await getTemporaryDirectory();
++    final captureDirectory =
++        await temporaryDirectory.createTemp('webrtc-capture-');
++    final frame = File('${captureDirectory.path}/frame.png');
++    try {
++      await WebRTC.invokeMethod(
++        'captureFrame',
++        <String, dynamic>{
++          'trackId': _trackId,
++          'peerConnectionId': _peerConnectionId,
++          'path': frame.path,
++        },
++      );
++      return (await frame.readAsBytes()).buffer;
++    } finally {
++      await captureDirectory.delete(recursive: true);
++    }
+   }
+ 
+   @override
