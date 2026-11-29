@@ -1,0 +1,58 @@
+app-id: app.rewamp.Rewamp
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm23
+command: rewamp
+separate-locales: false
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=network
+  - --filesystem=home:ro
+  - --filesystem=xdg-documents/Rewamp:create
+  - --filesystem=/mnt:ro
+  - --filesystem=/media:ro
+  - --filesystem=/run/media:ro
+modules:
+  - name: patchelf
+    buildsystem: autotools
+    cleanup:
+      - '*'
+    sources:
+      - type: archive
+        url: https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0.tar.bz2
+        sha256: 1952b2a782ba576279c211ee942e341748fdb44997f704dd53def46cd055470b
+  - name: rewamp
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/llvm23/bin:/var/lib/flutter/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm23/lib
+      env:
+        CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        PUB_CACHE: /run/build/rewamp/.pub-cache
+    build-commands:
+      - bash scripts/flatpak/apply_submodule_patches.sh
+      - setup-flutter.sh -C app
+      - cd app && flutter build linux --release --no-pub
+      - mkdir -p /app/rewamp
+      - cp -a app/build/linux/*/release/bundle/. /app/rewamp/
+      - for f in /app/rewamp/lib/*.so; do patchelf --set-rpath '$ORIGIN' "$f"; done
+      - mkdir -p /app/bin
+      - ln -s /app/rewamp/rewamp /app/bin/rewamp
+      - install -Dm644 app/linux/packaging/app.rewamp.Rewamp.desktop -t /app/share/applications
+      - install -Dm644 app/linux/packaging/app.rewamp.Rewamp.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 app/linux/packaging/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+        -t /app/share/icons/hicolor/scalable/apps/
+    sources:
+      - type: git
+        url: https://github.com/yoyofr/rewamp-app.git
+        tag: v1.2.1
+        commit: 7269dab74ae519f4f0ed16c148bcf1c9400d32b3
+      - sources/pubspec.json
+    modules:
+      - modules/flutter-sdk-3.50.0.json
