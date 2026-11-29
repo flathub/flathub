@@ -1,0 +1,65 @@
+id: com.hepengju.RedisME
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node26
+command: RedisME
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network
+
+modules:
+  - name: redis-me
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node26/bin
+      env:
+        CARGO_HOME: /run/build/redis-me/cargo
+        CARGO_NET_OFFLINE: 'true'
+    sources:
+      # 含 com.hepengju.RedisME metainfo 的提交。不要用 tag v6.0.0，那个 tag 里还没有这份文件
+      - type: git
+        url: https://github.com/hepengju/redis-me.git
+        commit: f662dcbf2e3ac55ec05e39585a5ac34315f4e3ea
+      - type: file
+        path: com.hepengju.RedisME.desktop
+      - type: archive
+        url: https://registry.npmjs.org/pnpm/-/pnpm-12.6.0.tgz
+        sha256: 05b7b921fbb31564505c967eabf825895a1cc18f50935c00be98815272cc9d56
+        dest: pnpm-12
+      # 两个架构都放上。wrapper 按当前机器只挑对应的那一个
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.6.0.tgz
+        sha256: 2b5f62986b14f2891fb78e5b554e60e38f25987217fed578f0303bbfda5e124a
+        dest: pnpm-12/node_modules/@pnpm/exe.linux-x64
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.6.0.tgz
+        sha256: 22b886e280579171aa77e2df699792932ccf66b1853aa73cf1cd851c959465ac
+        dest: pnpm-12/node_modules/@pnpm/exe.linux-arm64
+      - cargo-sources.json
+      - generated-sources.json
+    build-commands:
+      - |
+        set -eu
+        # pnpm 12 默认要核对包的发布时间，离线构建没有这份元数据
+        printf '\nminimumReleaseAge: 0\ntrustPolicy: off\n' >> pnpm-workspace.yaml
+        node pnpm-12/bin/pnpm.mjs install --offline --frozen-lockfile
+        export PATH="$PWD/node_modules/.bin:$PATH"
+        tauri build --no-bundle --config '{"identifier":"com.hepengju.RedisME"}'
+        install -Dm755 src-tauri/target/release/RedisME /app/bin/RedisME
+        install -Dm644 src-tauri/resources/icons/128x128.png \
+          /app/share/icons/hicolor/128x128/apps/com.hepengju.RedisME.png
+        install -Dm644 src-tauri/resources/icons/512x512.png \
+          /app/share/icons/hicolor/512x512/apps/com.hepengju.RedisME.png
+        install -Dm644 src-tauri/resources/icons/icon.svg \
+          /app/share/icons/hicolor/scalable/apps/com.hepengju.RedisME.svg
+        install -Dm644 src-tauri/resources/linux/com.hepengju.RedisME.metainfo.xml \
+          /app/share/metainfo/com.hepengju.RedisME.metainfo.xml
+        install -Dm644 LICENSE /app/share/licenses/com.hepengju.RedisME/LICENSE
+        install -Dm644 com.hepengju.RedisME.desktop \
+          /app/share/applications/com.hepengju.RedisME.desktop
