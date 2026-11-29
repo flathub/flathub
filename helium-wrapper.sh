@@ -1,6 +1,7 @@
 #!/bin/sh
 _REAL_CONFIG="$(realpath "${XDG_CONFIG_HOME}" 2>/dev/null || printf '%s' "${XDG_CONFIG_HOME}")"
 WIDEVINE_DIR="${_REAL_CONFIG}/net.imput.helium/WidevineCdm"
+ZYPAK_SANDBOX_FILENAME=chrome-sandbox
 
 CDM_VERSION=$(python3 - "${WIDEVINE_DIR}" <<'PYEOF'
 import sys, json, urllib.request, hashlib, zipfile, os, tempfile, shutil
@@ -102,4 +103,4 @@ if [ -n "${XDG_DATA_HOME}" ]; then
   mkdir -p "${XDG_DATA_HOME}/applications"
 fi
 
-exec zypak-wrapper /app/lib/helium/helium "$@" --no-default-browser-check --class=net.imput.helium
+exec cobalt "$@" --no-default-browser-check --class=net.imput.helium
