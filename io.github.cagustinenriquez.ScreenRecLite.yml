@@ -1,0 +1,67 @@
+app-id: io.github.cagustinenriquez.ScreenRecLite
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: screenrec-lite
+
+finish-args:
+  # Tk 8.6 renders through X11 (XWayland on Wayland sessions); the app also
+  # detects Wayland and captures the screen through the ScreenCast portal.
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  # pactl/parec talk to the host PulseAudio or PipeWire server.
+  - --socket=pulseaudio
+  # Default output directory is ~/Videos/ScreenRecorder.
+  - --filesystem=xdg-videos
+  # Read the PipeWire stream that the portal hands to the app.
+  - --filesystem=xdg-run/pipewire-0
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  # The GNOME runtime ships Python 3.13, PyGObject, GStreamer (with the
+  # pipewire plugin), ffmpeg/ffprobe and pactl/parec, but no Tkinter.
+  - tkinter.json
+  - python3-modules.json
+
+  - name: screenrec-lite
+    buildsystem: simple
+    build-commands:
+      - install -d ${FLATPAK_DEST}/share/screenrec-lite/snap/gui
+      - install -m644 app.py audio.py config.py snap_compat.py ui.py utils.py video.py wayland_capture.py ${FLATPAK_DEST}/share/screenrec-lite/
+      # set_window_icon() looks next to app.py when not running from a snap.
+      - install -m644 snap/gui/screenrec-lite.png ${FLATPAK_DEST}/share/screenrec-lite/snap/gui/
+      - install -Dm644 snap/gui/screenrec-lite.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/io.github.cagustinenriquez.ScreenRecLite.png
+      - install -Dm644 snap/gui/screenrec-lite.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.cagustinenriquez.ScreenRecLite.svg
+      - install -Dm644 io.github.cagustinenriquez.ScreenRecLite.desktop ${FLATPAK_DEST}/share/applications/io.github.cagustinenriquez.ScreenRecLite.desktop
+      - install -Dm644 io.github.cagustinenriquez.ScreenRecLite.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.cagustinenriquez.ScreenRecLite.metainfo.xml
+      - install -Dm755 screenrec-lite ${FLATPAK_DEST}/bin/screenrec-lite
+    sources:
+      - type: git
+        url: https://github.com/cagustinenriquez/minimal-screen-recorder.git
+        tag: v2.1.4
+        commit: 9e14f40b9a07ac413a95d7dd6e7059ca24ee6204
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+          is-main-source: true
+      - type: file
+        path: io.github.cagustinenriquez.ScreenRecLite.desktop
+      - type: file
+        path: io.github.cagustinenriquez.ScreenRecLite.metainfo.xml
+      - type: script
+        dest-filename: screenrec-lite
+        commands:
+          - export PYTHONPATH="/app/lib/python3.13/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+          - export LD_LIBRARY_PATH="/app/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          - export TCL_LIBRARY=/app/lib/tcl8.6
+          - export TK_LIBRARY=/app/lib/tk8.6
+          - exec python3 /app/share/screenrec-lite/app.py "$@"
