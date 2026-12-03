@@ -1,0 +1,117 @@
+app-id: io.github.ajaycarlos.smol
+runtime: org.kde.Platform
+runtime-version: '5.15-25.08'
+sdk: org.kde.Sdk
+base: com.riverbankcomputing.PyQt.BaseApp
+base-version: '5.15-25.08'
+command: smol
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --filesystem=home
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+cleanup-commands:
+  - /app/cleanup-BaseApp.sh
+
+modules:
+  - name: ghostscript
+    buildsystem: autotools
+    config-opts:
+      - --enable-dynamic
+      - --disable-hidden-visibility
+      - --disable-cups
+      - --disable-dbus
+      - --disable-gtk
+      - --with-drivers=FILES
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /share/doc
+      - /share/man
+      - '*.la'
+      - '*.a'
+    sources:
+      - type: archive
+        url: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/ghostscript-10.08.0.tar.xz
+        sha256: c20492bc8ebb96c87fa2e52a0926e1cda8cde95d66145e018ac713fed5da38cf
+
+  - name: python3-pybind11
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
+        --prefix=${FLATPAK_DEST} --no-build-isolation pybind11
+    cleanup:
+      - '*'
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/33/fd/8762f7ee3e4e4be6d1d846cffb4916dd9bb02b2f800d3603718a0efe494c/pybind11-3.1.0-py3-none-any.whl
+        sha256: b8488090f8acffbcb6b5d6a85571a6827a0a2981ffb75e5a0b27b87c4a6b7dd0
+
+  - name: python3-pillow
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
+        --prefix=${FLATPAK_DEST} --no-build-isolation .
+    sources:
+      - type: archive
+        url: https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz
+        sha256: cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510
+
+  - name: python3-pynput
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
+        --prefix=${FLATPAK_DEST} --no-build-isolation pynput
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl
+        sha256: 4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+      - type: file
+        url: https://files.pythonhosted.org/packages/fc/b8/ff33610932e0ee81ae7f1269c890f697d56ff74b9f5b2ee5d9b7fa2c5355/python_xlib-0.33-py2.py3-none-any.whl
+        sha256: c3534038d42e0df2f1392a1b30a15a4ff5fdc2b86cfa94f072bf11b10a164398
+      - type: file
+        url: https://files.pythonhosted.org/packages/2e/07/eb30593524303d1367f0dc00c1c66582c994dba412a47751e34bad9fa29b/evdev-2.0.0.tar.gz
+        sha256: 442fb3f4c8dfc9e61e901133c356220c02d663eca8f34722e0cecdd637eba504
+      - type: file
+        url: https://files.pythonhosted.org/packages/6d/98/bbeb760852adb27f166ce1617f0e51aabb15f21b1e60ea703f2aed3c78ac/pynput-1.8.2-py2.py3-none-any.whl
+        sha256: 8cc38cf13a6ab2749cb375678be8a0fd705d7ce49c8001ff5db4007a723bbef1
+
+  - name: smol
+    buildsystem: simple
+    build-commands:
+      - install -d ${FLATPAK_DEST}/share/smol/src ${FLATPAK_DEST}/share/smol/assets
+      - cp -a src/smol ${FLATPAK_DEST}/share/smol/src/
+      - cp -a assets/. ${FLATPAK_DEST}/share/smol/assets/
+      - |
+        install -d ${FLATPAK_DEST}/bin
+        cat << 'EOF' > ${FLATPAK_DEST}/bin/smol
+        #!/bin/sh
+        export PYTHONPATH="/app/share/smol/src${PYTHONPATH:+:$PYTHONPATH}"
+        exec python3 -m smol.main "$@"
+        EOF
+        chmod 755 ${FLATPAK_DEST}/bin/smol
+      - install -Dm644 build/linux/smol.desktop ${FLATPAK_DEST}/share/applications/io.github.ajaycarlos.smol.desktop
+      - sed -i 's|^Icon=.*|Icon=io.github.ajaycarlos.smol|' ${FLATPAK_DEST}/share/applications/io.github.ajaycarlos.smol.desktop
+      - install -Dm644 io.github.ajaycarlos.smol.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.ajaycarlos.smol.metainfo.xml
+      - |
+        for sz in 16 24 32 48 64 128; do
+          if [ -f "assets/icons/smol_app_icon_${sz}.png" ]; then
+            install -Dm644 "assets/icons/smol_app_icon_${sz}.png" \
+              "${FLATPAK_DEST}/share/icons/hicolor/${sz}x${sz}/apps/io.github.ajaycarlos.smol.png"
+          fi
+        done
+      - install -Dm644 assets/icons/smol_app_icon_256.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/io.github.ajaycarlos.smol.png
+      - install -Dm644 assets/icons/smol_app_icon.png ${FLATPAK_DEST}/share/icons/hicolor/512x512/apps/io.github.ajaycarlos.smol.png
+      - install -Dm644 assets/icons/smol_mark.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.ajaycarlos.smol.svg
+      - if [ -f LICENSE ]; then install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/io.github.ajaycarlos.smol/LICENSE; fi
+    sources:
+      - type: archive
+        url: https://github.com/ajaycarlos/smol/archive/refs/tags/v6.0.0.tar.gz
+        sha256: f3748d9944622459f8caa5d4784aeb7960ecbb770c719d28fa0e9cf337e5e2d9
+      - type: file
+        path: io.github.ajaycarlos.smol.metainfo.xml
