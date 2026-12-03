@@ -1,0 +1,186 @@
+# Import CD in Music (native_music/cdrip.py): cd-paranoia reads the disc,
+# quick mode first and full paranoia mode for a track that needs it
+# (libcdio + libcdio-paranoia), opusenc encodes each track
+# to Ogg Opus with its tags and cover (opus-tools, on libopusenc and
+# opusfile; libopus and libogg are the runtime's), and a minimal FFmpeg
+# (WAV in; LAME's MP3 and FFmpeg's own AAC out, in MP3 or M4A with the cover
+# attached) does the formats Preferences may choose instead. Only the three
+# programs and their libraries are kept.
+name: cd-ripping
+buildsystem: simple
+build-commands:
+  - true
+modules:
+  - name: libcdio
+    config-opts:
+      - --disable-static
+      - --disable-cxx
+      - --disable-cpp-progs
+      - --disable-example-progs
+      - --disable-cddb
+      - --disable-vcd-info
+      - --without-cd-drive
+      - --without-cd-info
+      - --without-cdda-player
+      - --without-cd-read
+      - --without-iso-info
+      - --without-iso-read
+    build-options:
+      # 2.1.0 predates C23, the SDK compiler's default.
+      cflags: -std=gnu17
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/*.la
+      - /share/info
+      - /share/man
+    sources:
+      - type: archive
+        url: https://ftp.gnu.org/gnu/libcdio/libcdio-2.1.0.tar.bz2
+        sha256: 8550e9589dbd594bfac93b81ecf129b1dc9d0d51e90f9696f1b2f9b2af32712b
+  - name: gst-cdio
+    buildsystem: meson
+    config-opts:
+      - -Dauto_features=disabled
+      - -Dgpl=enabled
+      - -Dcdio=enabled
+    sources:
+      - type: archive
+        url: https://gstreamer.freedesktop.org/src/gst-plugins-ugly/gst-plugins-ugly-1.26.11.tar.xz
+        sha256: bf9c9f72ee374825cfd43868c285bcb01700df2584069e75d7af455fe48244f8
+  - name: libcdio-paranoia
+    config-opts:
+      - --disable-static
+      - --disable-cxx
+      - --disable-example-progs
+    build-options:
+      cflags: -std=gnu17
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/*.la
+      - /share/man
+      - /bin/mmc-tool
+    sources:
+      - type: archive
+        url: https://ftp.gnu.org/gnu/libcdio/libcdio-paranoia-10.2+2.0.2.tar.bz2
+        sha256: 186892539dedd661276014d71318c8c8f97ecb1250a86625256abd4defbf0d0c
+  - name: opusfile
+    config-opts:
+      - --disable-static
+      - --disable-http
+      - --disable-examples
+      - --disable-doc
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/*.la
+      - /share/doc
+    sources:
+      - type: archive
+        url: https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz
+        sha256: 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b
+  - name: libopusenc
+    config-opts:
+      - --disable-static
+      - --disable-examples
+      - --disable-doc
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/*.la
+      - /share/doc
+    sources:
+      - type: archive
+        url: https://downloads.xiph.org/releases/opus/libopusenc-0.2.1.tar.gz
+        sha256: 8298db61a8d3d63e41c1a80705baa8ce9ff3f50452ea7ec1c19a564fe106cbb9
+  - name: opus-tools
+    config-opts:
+      - --without-flac
+    cleanup:
+      - /bin/opusdec
+      - /bin/opusinfo
+      - /share/man
+    sources:
+      - type: archive
+        url: https://downloads.xiph.org/releases/opus/opus-tools-0.2.tar.gz
+        sha256: b4e56cb00d3e509acfba9a9b627ffd8273b876b4e2408642259f6da28fa0ff86
+  # FLAC (lossless) for Import CD: the flac program writes repeated Vorbis
+  # comments (one ARTIST per artist) and the cover as a PICTURE block, as
+  # opusenc does for Opus.
+  - name: flac
+    config-opts:
+      - --disable-static
+      - --disable-cpplibs
+      - --disable-ogg
+      - --disable-doxygen-docs
+      - --disable-xmms-plugin
+      - --disable-examples
+    cleanup:
+      - /bin/metaflac
+      - /include
+      - /lib/*.la
+      - /lib/pkgconfig
+      - /share/doc
+      - /share/man
+    sources:
+      - type: archive
+        url: https://downloads.xiph.org/releases/flac/flac-1.4.3.tar.xz
+        sha256: 6c58e69cd22348f441b861092b825e591d0b822e106de6eb0ee4d05d27205b70
+  - name: lame
+    config-opts:
+      - --disable-static
+      - --disable-frontend
+      - --disable-decoder
+      - --disable-gtktest
+    build-options:
+      cflags: -std=gnu17
+    cleanup:
+      - /include
+      - /lib/*.la
+      - /share/doc
+      - /share/man
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+        sha256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+      # 3.100's export list names a function it no longer has (a link error
+      # with current binutils).
+      - type: shell
+        commands:
+          - sed -i '/lame_init_old/d' include/libmp3lame.sym
+  # Linked statically, only the ffmpeg program kept: an /app/lib/libavcodec
+  # with almost nothing in it would be found before the runtime's FFmpeg
+  # extension by GStreamer's libav plugin, and the player would stop
+  # decoding MP3 and AAC.
+  - name: ffmpeg
+    config-opts:
+      - --disable-everything
+      - --disable-autodetect
+      - --disable-doc
+      - --disable-network
+      - --disable-ffplay
+      - --disable-ffprobe
+      - --enable-static
+      - --disable-shared
+      - --disable-debug
+      - --enable-protocol=file
+      - --enable-demuxer=wav,image2,mjpeg,png_pipe,jpeg_pipe
+      - --enable-decoder=pcm_s16le,mjpeg,png
+      - --enable-parser=mjpeg,png
+      - --enable-encoder=aac,libmp3lame,mjpeg,png
+      - --enable-muxer=mp3,ipod,mp4
+      - --enable-libmp3lame
+      - --enable-filter=aresample,aformat,anull,null,format,scale
+      - --enable-swresample
+      - --enable-swscale
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/libav*.a
+      - /lib/libsw*.a
+      - /share/ffmpeg
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+        sha256: 733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
