@@ -1,0 +1,26 @@
+// Flathub builds have no network inside build-commands: every repository
+// settings.gradle.kts declares is replaced by the local Maven repository the
+// manifest lays out from gradle-sources.json, so nothing can reach the network
+// even by accident. Used together with gradle's --offline flag.
+def offlineRepo = new File(System.getenv('PIXELGRAM_OFFLINE_REPO') ?: 'offline-repository').absoluteFile
+if (!offlineRepo.isDirectory()) {
+    throw new GradleException("No offline Maven repository at ${offlineRepo}")
+}
+
+def offlineOnly = { repos ->
+    repos.removeAll(repos.findAll { it.name != 'flathub-offline' })
+    if (repos.findByName('flathub-offline') == null) {
+        repos.maven { name = 'flathub-offline'; url = offlineRepo.toURI() }
+    }
+}
+
+// pluginManagement repositories are populated while the settings are being
+// evaluated, so the offline repository goes in first; --offline keeps Gradle
+// from calling the online ones, and the hooks below remove them.
+beforeSettings { settings ->
+    offlineOnly(settings.pluginManagement.repositories)
+}
+
+settingsEvaluated { settings ->
+    [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each(offlineOnly)
+}
