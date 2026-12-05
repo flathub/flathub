@@ -199,6 +199,7 @@ done
 
 checked_apps=0
 outdated_apps=0
+report_paths=()
 failed_apps=()
 
 for repo in "${checker_apps[@]}"; do
@@ -251,7 +252,7 @@ for repo in "${checker_apps[@]}"; do
     else
         status=$?
     fi
-    # A valid JSON object does not mean the checker succeeded.
+    report_paths+=("$report_dir/$repo.json")
     if [[ ! -f "$report_dir/$repo.json" ]]; then
         report_state=missing
     elif jq -e -s 'length == 1 and (.[0] | type == "object")' "$report_dir/$repo.json" > /dev/null 2>&1; then
@@ -270,10 +271,28 @@ for repo in "${checker_apps[@]}"; do
     esac
 done
 
+summarize_coverage() {
+    local revision schema
+    revision=$(cat /app/build-revision) || return 1
+    [[ $revision =~ ^[0-9a-f]{40}$ ]] || return 1
+    for schema in report.v1 source-state.v1; do
+        curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 \
+            "https://raw.githubusercontent.com/flathub-infra/flatpak-external-data-checker/$revision/data/$schema.schema.json" \
+            --output "/checker-summary/$schema.schema.json" || return 1
+    done
+    python3 /checker-summary/report_coverage.py "${report_paths[@]}"
+}
+
+if ! coverage_summary=$(summarize_coverage); then
+    coverage_summary="Coverage unknown for all $checked_apps invocations: could not summarize health reports."
+fi
+
 print_check_summary() {
     echo "## External data checker summary"
     echo
-    echo "Checked: $checked_apps; failed: ${#failed_apps[@]}; outdated-only: $outdated_apps."
+    echo "Checker invocations: $checked_apps; exit-code failures: ${#failed_apps[@]}; outdated-only: $outdated_apps."
+    echo
+    echo "$coverage_summary"
     if ((${#failed_apps[@]})); then
         echo
         echo "| Application | Checker exit code |"
