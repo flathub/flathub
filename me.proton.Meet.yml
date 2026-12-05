@@ -1,0 +1,117 @@
+app-id: me.proton.Meet
+runtime: org.freedesktop.Platform
+runtime-version: &runtime-version '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: *runtime-version
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+command: start-proton-meet
+
+finish-args:
+  # required for camera
+  - --device=all
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --env=XCURSOR_PATH=~/.icons:/app/share/icons:/icons:/run/host/user-share/icons:/run/host/share/icons
+
+modules:
+  - name: pnpm
+    buildsystem: simple
+    cleanup: ['*']
+    build-commands:
+      - install -Dm755 pnpm -t ${FLATPAK_DEST}/bin
+    sources:
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.8.1.tgz
+        sha512: f1b0d9d2566509d8b6aef9c5ba5ec4620702ef329e5927bbeb2f09576a17a1b692f29f62f5de8f49fe8b80bb533347c8ed1f4e87878b09bbde5f2343326bd9fa
+        only-arches: [x86_64]
+        x-checker-data:
+          type: json
+          url: https://raw.githubusercontent.com/ProtonMail/WebClients/main/package.json
+          version-query: .packageManager | sub("^pnpm@"; "")
+          url-query: '"https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-" + $version + ".tgz"'
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.8.1.tgz
+        sha512: ab8b3d6bd5f63b737d69e505a285b6e28acdaf1beedb4fa3c9550547945a9cf0aa38a28f06b82cda2cb0324041c75697924cdd593e78fe67f3f017bcb0995613
+        only-arches: [aarch64]
+        x-checker-data:
+          type: json
+          url: https://raw.githubusercontent.com/ProtonMail/WebClients/main/package.json
+          version-query: .packageManager | sub("^pnpm@"; "")
+          url-query: '"https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-" + $version + ".tgz"'
+
+  - name: proton-meet
+    buildsystem: simple
+    build-options:
+      arch:
+        aarch64:
+          env:
+            - ELECTRON_ARCH=arm64 
+        x86_64:
+          env:
+            - ELECTRON_ARCH=x64
+      prepend-path: /usr/lib/sdk/node24/bin
+      env:
+        HOME: /run/build/proton-meet
+        CI: 'true'
+        XDG_CACHE_HOME: /run/build/proton-meet/flatpak-node/cache
+        FLATPAK_ELECTRON_ZIP_DIR: /run/build/proton-meet/flatpak-node/cache/electron
+        npm_config_nodedir: /usr/lib/sdk/node24
+        SWC_NATIVE_BINDING_CACHE: /tmp/swc
+        NODE_ENV: production
+        RELEASE: production
+
+    build-commands:
+      - rm -f .npmrc
+      - pnpm --filter proton-meet-desktop... install --offline --frozen-lockfile --trust-lockfile --ignore-scripts
+
+      - cd applications/meet-desktop && pnpm exec electron-forge package
+
+      - cp -r "applications/meet-desktop/out/Proton Meet-linux-${ELECTRON_ARCH}" "${FLATPAK_DEST}/proton-meet"
+
+      - |
+        for lang in ${FLATPAK_DEST}/proton-meet/locales/*.pak
+        do
+          locale="$(basename -s .pak $lang)"
+          install -Dm644 -t "${FLATPAK_DEST}/share/runtime/locale/${locale%%-*}/" "$lang"
+          ln -sf "${FLATPAK_DEST}/share/runtime/locale/${locale%%-*}/$(basename $lang)" "${FLATPAK_DEST}/proton-meet/locales/$(basename $lang)"
+        done
+
+      - install -Dm644 applications/meet-desktop/assets/linux/icon.svg "${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg"
+      - install -Dm644 me.proton.Meet.desktop "${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop"
+      - patch-electron-desktop-filename "${FLATPAK_DEST}/proton-meet/resources/app.asar"
+      - install -Dm644 me.proton.Meet.metainfo.xml "${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml"
+      - install -Dm644 LICENSE "${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/LICENSE"
+      - install -Dm755 start-proton-meet.sh "${FLATPAK_DEST}/bin/start-proton-meet"
+
+    sources:
+      - type: git
+        url: https://github.com/ProtonMail/WebClients.git
+        tag: proton-meet-desktop@1.0.14
+        commit: 67df27ca29583d36705954418392d608fea1b5fb
+        x-checker-data:
+          type: git
+          tag-pattern: ^proton-meet-desktop@([\d.]+)$
+
+      - generated-sources.json
+
+      - type: patch
+        paths:
+          - electron-zip-dir.patch
+          - pnpm-minimum-release-age.patch
+
+      - type: file
+        path: me.proton.Meet.desktop
+
+      - type: file
+        path: me.proton.Meet.metainfo.xml
+
+      - type: script
+        dest-filename: start-proton-meet.sh
+        commands:
+          - exec env TMPDIR="$XDG_RUNTIME_DIR/app/${FLATPAK_ID:-me.proton.Meet}" zypak-wrapper
+            "/app/proton-meet/Proton Meet" "$@"
