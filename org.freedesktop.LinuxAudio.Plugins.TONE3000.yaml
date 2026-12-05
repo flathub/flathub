@@ -1,0 +1,78 @@
+id: org.freedesktop.LinuxAudio.Plugins.TONE3000
+branch: '26.08'
+runtime: org.freedesktop.LinuxAudio.BaseExtension
+runtime-version: stable
+sdk: org.freedesktop.Sdk//26.08
+build-extension: true
+separate-locales: false
+build-options:
+  prefix: /app/extensions/Plugins/TONE3000
+  env:
+    # Upstream's public OAuth client ID for community builds.
+    T3K_PUBLISHABLE_KEY: t3k_pub_Ej7NYu-huVjA5TwLPTb_7xTblnD4ghQG
+cleanup-commands:
+  - >-
+    plugin="$FLATPAK_DEST/lv2/TONE3000.lv2/libTONE3000.so";
+    strip --strip-unneeded -o "$plugin.stripped" "$plugin" &&
+    mv "$plugin.stripped" "$plugin"
+modules:
+  - name: tone3000
+    buildsystem: simple
+    build-commands:
+      - sed -i "s|/usr/share/TONE3000/Presets/Factory|$FLATPAK_DEST/share/TONE3000/Presets/Factory|" plugin/src/PresetManager.cpp
+      - >-
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        -DBUILD_CLAP=OFF -DBUILD_AAX=OFF
+        -DCPM_freetype_SOURCE="$PWD/libs/freetype"
+        -DCPM_JUCE_SOURCE="$PWD/libs/juce"
+        -DCPM_GOOGLETEST_SOURCE="$PWD/libs/googletest"
+        -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+      - cmake --build build --target TONE3000_LV2
+      - grep -aFq "$T3K_PUBLISHABLE_KEY" build/plugin/TONE3000_artefacts/Release/LV2/TONE3000.lv2/libTONE3000.so
+      - install -d "$FLATPAK_DEST/lv2"
+      - cp -r build/plugin/TONE3000_artefacts/Release/LV2/TONE3000.lv2 "$FLATPAK_DEST/lv2/"
+      - install -Dm644 resources/factory-presets/*.t3kpreset -t "$FLATPAK_DEST/share/TONE3000/Presets/Factory"
+      - >-
+        set -e; for file in libs/juce/LICENSE.md libs/juce/JUCE.spdx.json
+        libs/juce/modules/juce_gui_extra/native/typescript/webview-interop/LICENSE-AGPL.md
+        libs/juce/modules/juce_graphics/fonts/harfbuzz/COPYING
+        libs/freetype/docs/FTL.TXT plugin/AudioDSPTools/LICENSE
+        plugin/NeuralAmpModelerCore/LICENSE
+        plugin/NeuralAmpModelerCore/Dependencies/nlohmann/LICENSE.MIT
+        plugin/NeuralAmpModelerCore/Dependencies/eigen/LICENSE
+        plugin/ui/assets/*-LICENSE.txt plugin/ui/vendor/qrcodegen/LICENSE.txt; do
+        install -Dm644 "$file" "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/$file"; done
+      - printf '\nTONE3000 uses FreeType, developed by the FreeType Project.\n' >> "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libs/freetype/docs/FTL.TXT"
+    sources:
+      - type: git
+        url: https://github.com/tone-3000/tone3000-plugin.git
+        tag: v0.0.12
+        commit: ab5e5ae4388753184687d67816815aa481f2cea9
+        x-checker-data:
+          type: git
+          tag-pattern: '^v([0-9]+\.[0-9]+\.[0-9]+)$'
+      - type: file
+        url: https://github.com/cpm-cmake/CPM.cmake/releases/download/v0.40.2/CPM.cmake
+        sha256: c8cdc32c03816538ce22781ed72964dc864b2a34a310d3b7104812a5ca2d835d
+        dest: libs/cpm
+        dest-filename: CPM_0.40.2.cmake
+      - type: git
+        url: https://github.com/freetype/freetype.git
+        tag: VER-2-13-3
+        commit: 42608f77f20749dd6ddc9e0536788eaad70ea4b5
+        dest: libs/freetype
+        disable-submodules: true
+      - type: git
+        url: https://github.com/juce-framework/JUCE.git
+        tag: 9.0.3
+        commit: be29c81492b6151c8ea8d14c840e1311963b3a83
+        dest: libs/juce
+      - type: git
+        url: https://github.com/google/googletest.git
+        tag: v1.15.2
+        commit: b514bdc898e2951020cbdca1304b75f5950d1f59
+        dest: libs/googletest
+      - type: file
+        url: https://raw.githubusercontent.com/nlohmann/json/v3.12.0/LICENSE.MIT
+        sha256: 46a65cffd1ea955132d95a8dd921640714a8d6b537d2e4e482d31145ae95b603
+        dest: plugin/NeuralAmpModelerCore/Dependencies/nlohmann
