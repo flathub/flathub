@@ -1,0 +1,58 @@
+app-id: me.anirudhsevugan.SimpliPlay
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+command: run.sh
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --share=network
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+  - --env=ELECTRON_TRASH=gio
+build-options:
+  append-path: /usr/lib/sdk/node24/bin
+  env:
+    NPM_CONFIG_LOGLEVEL: info
+modules:
+  - name: simpliplay
+    buildsystem: simple
+    build-options:
+      env:
+        XDG_CACHE_HOME: /run/build/simpliplay/flatpak-node/cache
+        npm_config_cache: /run/build/simpliplay/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+    build-commands:
+      # Install npm dependencies
+      - npm install --offline
+      # Build the app; in this example the `dist` script
+      # in package.json runs electron-builder
+      - |
+        . ../flatpak-node/electron-builder-arch-args.sh
+        npm run dist -- $ELECTRON_BUILDER_ARCH_ARGS  --linux --dir
+      # Bundle app and dependencies
+      - cp -a dist/linux*unpacked /app/main
+      # Install app wrapper
+      - install -Dm755 -t /app/bin/ ../run.sh
+    subdir: main
+    sources:
+      - type: archive
+        url: https://github.com/A-Star100/simpliplay-desktop/archive/refs/tags/release-2.3.2.0.tar.gz
+        sha256: e4765657bfa3fb2a5bac126355f7cbb637153956fbbd14f5e182171ab996ffcc
+        dest: main
+      - flatpak/generated-sources.json
+      # by default it tries to save in homedir which doesnt work
+      # so this patch just undoes that
+      - type: patch
+        path: patches/fix-snapshot-path.patch
+      # Wrapper to launch the app
+      - type: script
+        dest-filename: run.sh
+        commands:
+          - zypak-wrapper.sh /app/main/SimpliPlay "$@"
