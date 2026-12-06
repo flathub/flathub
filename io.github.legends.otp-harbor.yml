@@ -1,0 +1,91 @@
+id: io.github.legends.otp-harbor
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: otp-harbor
+
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --device=dri
+
+modules:
+  - name: secret-tool
+    buildsystem: simple
+    build-commands:
+      # Use the runtime libsecret, which selects the app-scoped Secret portal.
+      - printf '%s\n' '#define GETTEXT_PACKAGE "libsecret"' > config.h
+      - >-
+        cc $CPPFLAGS $CFLAGS -DSECRET_COMPILATION -I. $(pkg-config --cflags libsecret-1)
+        tool/secret-tool.c -o secret-tool $LDFLAGS $(pkg-config --libs libsecret-1)
+      - install -Dm755 secret-tool /app/bin/secret-tool
+      - install -Dm644 COPYING /app/share/licenses/libsecret/COPYING
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/libsecret/0.21/libsecret-0.21.7.tar.xz
+        sha256: 6b452e4750590a2b5617adc40026f28d2f4903de15f1250e1d1c40bfd68ed55e
+
+  - name: otp-harbor
+    buildsystem: simple
+    build-options:
+      prepend-path: /run/build/otp-harbor/.dotnet
+      env:
+        DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+        DOTNET_NOLOGO: "1"
+        DOTNET_ROOT: /run/build/otp-harbor/.dotnet
+        NUGET_PACKAGES: /run/build/otp-harbor/.nuget/packages
+    build-commands:
+      - test "$(uname -m)" = x86_64
+      - test "$(dotnet --version)" = 10.0.404
+      - >-
+        cc $CPPFLAGS $CFLAGS packaging/flatpak/camera-portal.c -o otp-harbor-camera
+        $LDFLAGS $(pkg-config --cflags --libs gio-unix-2.0 gstreamer-app-1.0)
+      - install -Dm755 otp-harbor-camera /app/libexec/otp-harbor-camera
+      - >-
+        dotnet restore OtpHarbor.UI.Avalonia.Desktop/OtpHarbor.UI.Avalonia.Desktop.csproj
+        -r linux-x64 -p:Configuration=Release -p:SelfContained=true
+        -p:NuGetAudit=false --source "$PWD/nuget-sources"
+      - >-
+        dotnet publish OtpHarbor.UI.Avalonia.Desktop/OtpHarbor.UI.Avalonia.Desktop.csproj
+        -c Release -r linux-x64 --self-contained true --no-restore
+        -p:Version=3.0.8 -o /app/lib/otp-harbor
+      - test -x /app/lib/otp-harbor/TOTP.UI.Avalonia.Desktop
+      - |
+        python3 - <<'PY'
+        import json
+        from pathlib import Path
+
+        path = Path('/app/lib/otp-harbor/appsettings.json')
+        settings = json.loads(path.read_text(encoding='utf-8-sig'))
+        settings['AutoUpdate']['DistributionMode'] = 'package-manager'
+        settings['AutoUpdate']['Enabled'] = False
+        path.write_text(json.dumps(settings, indent=2) + '\n', encoding='utf-8')
+        PY
+      - |
+        install -Dm755 /dev/stdin /app/bin/otp-harbor <<'EOF'
+        #!/bin/sh
+        exec /app/lib/otp-harbor/TOTP.UI.Avalonia.Desktop "$@"
+        EOF
+      - install -Dm644 packaging/flatpak/io.github.legends.otp-harbor.desktop /app/share/applications/io.github.legends.otp-harbor.desktop
+      - install -Dm644 packaging/flatpak/io.github.legends.otp-harbor.metainfo.xml /app/share/metainfo/io.github.legends.otp-harbor.metainfo.xml
+      - >-
+        gdk-pixbuf-thumbnailer -s 256
+        OtpHarbor.UI.Avalonia.Desktop/Assets/Icons/app-1024.png otp-harbor-icon-256.png
+      - >-
+        install -Dm644 otp-harbor-icon-256.png
+        /app/share/icons/hicolor/256x256/apps/io.github.legends.otp-harbor.png
+      - install -Dm644 LICENSE.txt /app/share/licenses/io.github.legends.otp-harbor/LICENSE.txt
+    sources:
+      - type: git
+        url: https://github.com/Legends/otp-harbor.git
+        tag: v3.0.8
+        commit: d759b49c1df27390319c179e666a9c619fabca09
+        disable-submodules: true
+      - type: patch
+        path: appstream-release.patch
+      - type: archive
+        url: https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-linux-x64.tar.gz
+        sha256: c0610757a818fde4b960d27a0ac421f273068a05dc5ec7abafc01dbf84e9cb4d
+        strip-components: 0
+        dest: .dotnet
+      - nuget-sources.json
