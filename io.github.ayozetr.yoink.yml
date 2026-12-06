@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Ayoze Torres
+#
+# Flathub manifest for the Yoink desktop app. Builds green in CI
+# (.github/workflows/flatpak.yml generates cargo-sources.json, builds in the
+# Flatpak sandbox and passes flatpak-builder-lint). See README.md for the one-time
+# Flathub submission steps.
+app-id: io.github.ayozetr.yoink
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-nightly
+command: yoink-desktop
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network                       # yt-dlp needs to reach the sites
+  - --socket=pulseaudio                    # preview playback from history
+  - --filesystem=xdg-download              # default download folder
+  # Tray icon (StatusNotifierItem):
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  # yt-dlp/ffmpeg discovery and the yoink:// scheme handler:
+  - --env=YOINK_YTDLP=/app/bin/yt-dlp
+  - --env=YOINK_FFMPEG=/app/bin/ffmpeg
+  # The in-app updater is already inert here: it detects the Flatpak sandbox
+  # (FLATPAK_ID) at runtime and skips the check and self-update, so Flatpak owns
+  # updates and the AppImage/Windows builds are untouched. Nothing to set.
+
+# ffmpeg comes from the freedesktop extension rather than a bundled binary.
+add-extensions:
+  org.freedesktop.Platform.ffmpeg-full:
+    directory: lib/ffmpeg
+    version: '24.08'
+    add-ld-path: .
+    no-autodownload: false
+    autodelete: false
+
+modules:
+  # yt-dlp: the pinned upstream standalone binary, exactly as the AppImage ships
+  # it (a yt-dlp GUI bundling the yt-dlp binary is accepted on Flathub — cf.
+  # com.github.nlogozzo.NickvisionTubeConverter / Parabolic).
+  - name: yt-dlp
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 yt-dlp /app/bin/yt-dlp
+      # Create the mount point for the ffmpeg-full extension, then expose its
+      # binaries under the names the app expects (the symlinks resolve at runtime,
+      # once the extension is mounted at /app/lib/ffmpeg).
+      - mkdir -p /app/lib/ffmpeg
+      - ln -s /app/lib/ffmpeg/ffmpeg /app/bin/ffmpeg
+      - ln -s /app/lib/ffmpeg/ffprobe /app/bin/ffprobe
+    sources:
+      # The standalone Linux build (no system Python needed), pinned to the same
+      # version the release bundles (scripts/ytdlp-version.txt). Bump both together.
+      - type: file
+        url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp_linux
+        sha256: babeaad74de6d6457ea026b3934fff8de57e0d65a353d93895957af07c427046
+        dest-filename: yt-dlp
+
+  # libxdo (from xdotool): the `tray-icon` crate links it unconditionally on
+  # Linux (via libxdo-sys), and the freedesktop runtime doesn't carry it. Build
+  # just the library, header and pkg-config file — not the xdotool CLI.
+  - name: libxdo
+    buildsystem: simple
+    build-commands:
+      - make PREFIX=/app INSTALLLIB=/app/lib installlib installheader installpc
+    sources:
+      - type: archive
+        url: https://github.com/jordansissel/xdotool/releases/download/v3.20211022.1/xdotool-3.20211022.1.tar.gz
+        sha256: 96f0facfde6d78eacad35b91b0f46fecd0b35e474c03e00e30da3fdd345f9ada
+
+  - name: yoink
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-nightly/bin
+      env:
+        CARGO_HOME: /run/build/yoink/cargo
+        # rustc links via cc directly and ignores the env LDFLAGS, so point it at
+        # /app/lib explicitly (where the libxdo module installed libxdo.so).
+        RUSTFLAGS: -L/app/lib
+    build-commands:
+      # Build only the desktop app and the backend it supervises. The PO-token
+      # minter (desktop-minter) is left out of v1: it needs a WebView (webkit2gtk)
+      # that the freedesktop runtime does not carry — see README.md.
+      - cargo --offline build --release --manifest-path desktop/Cargo.toml
+      - cargo --offline build --release --manifest-path backend-rs/Cargo.toml
+      - install -Dm755 desktop/target/release/yoink-desktop /app/bin/yoink-desktop
+      - install -Dm755 backend-rs/target/release/yoink-core /app/bin/yoink-core
+      - install -Dm644 packaging/flatpak/io.github.ayozetr.yoink.metainfo.xml
+        /app/share/metainfo/io.github.ayozetr.yoink.metainfo.xml
+      # Icon (512×512 raster; a sized set or SVG would read better, see README):
+      - install -Dm644 desktop/assets/icon.png
+        /app/share/icons/hicolor/512x512/apps/io.github.ayozetr.yoink.png
+      # Desktop entry under the app-id, with Icon pointing at it:
+      - install -Dm644 desktop/packaging/yoink.desktop
+        /app/share/applications/io.github.ayozetr.yoink.desktop
+      - sed -i 's/^Icon=.*/Icon=io.github.ayozetr.yoink/'
+        /app/share/applications/io.github.ayozetr.yoink.desktop
+    sources:
+      # For submission: a tag that CONTAINS this packaging/ dir and the metainfo
+      # the build installs — i.e. the first release cut after Flatpak support
+      # landed, NOT v5.2.0. Bump per release. (CI validates the build with a `dir`
+      # source instead, since packaging/ only exists on main; see the workflow.)
+      - type: git
+        url: https://github.com/ayozetr/yoink-app.git
+        tag: v5.4.0
+      # Generated with flatpak-cargo-generator from desktop/Cargo.lock +
+      # backend-rs/Cargo.lock (merged), so `cargo --offline` works in the sandbox.
+      # .github/workflows/flatpak.yml does this automatically; for a manual build
+      # or the submission, generate it at the tag above. See README.md step 1.
+      - cargo-sources.json
