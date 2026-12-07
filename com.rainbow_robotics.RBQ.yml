@@ -1,0 +1,81 @@
+id: com.rainbow_robotics.RBQ
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '25.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+command: rbq
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Talks to the robot over the local network (REST, WebRTC) and runs a loopback proxy on 127.0.0.1
+  - --share=network
+  # Push-to-talk microphone and robot audio playback
+  - --socket=pulseaudio
+  # Game controllers (Gamepad API reads /dev/input); older Flatpak without "input" falls back to "all"
+  - --device-if=all:!has-input-device
+  - --device=input
+  # Chromium picks controllers by udev properties (ID_INPUT_JOYSTICK), same approach as the Steam Flatpak
+  - --filesystem=/run/udev:ro
+  # Optional: switch the PC onto the robot's Wi-Fi through NetworkManager
+  - --system-talk-name=org.freedesktop.NetworkManager
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+build-options:
+  append-path: /usr/lib/sdk/node22/bin
+modules:
+  - name: rbq
+    buildsystem: simple
+    subdir: gui
+    build-options:
+      env:
+        XDG_CACHE_HOME: /run/build/rbq/flatpak-node/cache
+        npm_config_cache: /run/build/rbq/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+        EXPO_NO_TELEMETRY: '1'
+        EXPO_OFFLINE: '1'
+        CI: '1'
+        EXPO_PUBLIC_STEAM: '1'
+        RBQ_VERSION: 1.2612.0
+    build-commands:
+      # --legacy-peer-deps: a nested peer range would otherwise make npm query the registry offline; the installed tree is the lockfile's
+      - npm ci --offline --no-audit --no-fund --legacy-peer-deps
+      - npm run web:export -- --clear
+      - cd electron && npm ci --offline --no-audit --no-fund --omit=optional --legacy-peer-deps
+      - |
+        . ../flatpak-node/electron-builder-arch-args.sh
+        cd electron && npx electron-builder --linux --dir $ELECTRON_BUILDER_ARCH_ARGS --publish never \
+          -c.npmRebuild=false -c.directories.output=../build-out/flatpak \
+          -c.extraMetadata.name=rbq-desktop -c.extraMetadata.version="$RBQ_VERSION" \
+          -c.extraMetadata.desktopName=com.rainbow_robotics.RBQ.desktop -c.productName=RBQ
+      - cp -a build-out/flatpak/linux*unpacked /app/main
+      - install -Dm755 ../rbq.sh /app/bin/rbq
+      - install -Dm644 electron/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.rainbow_robotics.RBQ.png
+      - install -Dm644 ../com.rainbow_robotics.RBQ.desktop -t /app/share/applications
+      - install -Dm644 ../com.rainbow_robotics.RBQ.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 LICENSE NOTICE -t $FLATPAK_DEST/share/licenses/$FLATPAK_ID/rbq
+    sources:
+      - type: archive
+        url: https://github.com/RainbowRobotics/RBQ/archive/refs/tags/v1.2612.0.tar.gz
+        sha256: d1316fccc60f7d2e17d880b6b02dfae349810a32c47a769a723809e439df18ee
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/RainbowRobotics/RBQ/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: '"https://github.com/RainbowRobotics/RBQ/archive/refs/tags/v" + $version + ".tar.gz"'
+      - generated-sources.json
+      - type: file
+        path: com.rainbow_robotics.RBQ.desktop
+      - type: file
+        path: com.rainbow_robotics.RBQ.metainfo.xml
+      - type: script
+        dest-filename: rbq.sh
+        commands:
+          # The app's own self-update is enabled only by these; Flathub handles updates
+          - unset APPIMAGE RBQ_WIN_INSTALLER
+          - export TMPDIR="$XDG_RUNTIME_DIR/app/$FLATPAK_ID"
+          - exec zypak-wrapper.sh /app/main/rbq "$@"
