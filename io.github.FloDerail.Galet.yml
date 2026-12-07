@@ -1,0 +1,83 @@
+# Flatpak manifest for Galet, as submitted to Flathub (builds from the git tag).
+# Build and install locally:
+#   flatpak install --user flathub org.flatpak.Builder org.gnome.Sdk//51
+#   flatpak run org.flatpak.Builder --user --install --force-clean build-dir flatpak/flathub/io.github.FloDerail.Galet.yml
+id: io.github.FloDerail.Galet
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: galet
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # A file manager needs to see your files and network shares
+  - --filesystem=host
+  - --filesystem=host-os:ro
+  - --filesystem=xdg-run/gvfs
+  - --filesystem=xdg-run/gvfsd
+  - --talk-name=org.gtk.vfs.*
+  # Servers (SMB, SFTP, WebDAV…) and the optional local AI (Ollama on localhost)
+  - --share=network
+  # Quick Look (GNOME Sushi) and Send to Phone (Zorin Connect / GSConnect)
+  - --talk-name=org.gnome.NautilusPreviewer
+  - --talk-name=org.gnome.Shell.Extensions.ZorinConnect
+  - --talk-name=org.gnome.Shell.Extensions.GSConnect
+  # Answer "Show in folder" from other apps (VS Code, browsers…)
+  - --own-name=org.freedesktop.FileManager1
+  # Open a terminal, run thumbnailers, pdftotext and 7z from the host system
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  # Terminal widget for the built-in terminal panel (not in the GNOME runtime)
+  - name: vte
+    buildsystem: meson
+    config-opts:
+      - -Dgtk3=false
+      - -Dgtk4=true
+      - -Dgir=true
+      - -Dvapi=false
+      - -Dglade=false
+      - -Ddocs=false
+      - -D_systemd=false
+    cleanup:
+      - /bin
+      - /include
+      - /lib/pkgconfig
+      - /libexec
+      - /share/gir-1.0
+      - /share/vala
+      - /etc
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/vte/0.84/vte-0.84.1.tar.xz
+        sha256: aca1caa8478aebcdbb1d67897fb3511eb7601debae6810e16a15b6fa25f31ac8
+  # Image viewer/editor (crop, rotate, resize, export) — Pillow is not in the GNOME runtime
+  - name: pillow
+    buildsystem: simple
+    build-commands:
+      # offline build: install from the bundled sdist, no network, no build isolation
+      - pip3 install --prefix=/app --no-cache-dir --no-deps --no-build-isolation .
+    sources:
+      - type: archive
+        url: https://files.pythonhosted.org/packages/f3/0d/d0d6dea55cd152ce3d6767bb38a8fc10e33796ba4ba210cbab9354b6d238/pillow-11.3.0.tar.gz
+        sha256: 3828ee7586cd0b2091b6209e5ad53e20d0649bbe87164a459d0676e035e8f523
+  - name: galet
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/share/galet
+      - cp -r galet po data bin /app/share/galet/
+      - install -Dm755 flatpak/galet.sh /app/bin/galet
+      - sed 's|@BIN@|galet|' data/io.github.FloDerail.Galet.desktop.in > io.github.FloDerail.Galet.desktop
+      - install -Dm644 io.github.FloDerail.Galet.desktop -t /app/share/applications
+      - install -Dm644 data/io.github.FloDerail.Galet.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.FloDerail.Galet.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 data/icons/hicolor/symbolic/apps/io.github.FloDerail.Galet-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+    sources:
+      - type: git
+        url: https://github.com/FloDerail/galet.git
+        tag: v0.14.0
+        commit: d5a2851a6c083167d986a589630f5b9bbb4890ce
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
