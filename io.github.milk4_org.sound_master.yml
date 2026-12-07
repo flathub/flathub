@@ -1,0 +1,58 @@
+id: io.github.milk4_org.sound_master
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm18
+command: sound-master-launcher
+
+finish-args:
+  # Wayland-first with X11 fallback for smooth compatibility across all desktop environments
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  # GPU acceleration for iced / wgpu
+  - --device=dri
+  # PipeWire graph & virtual channel control
+  - --filesystem=xdg-run/pipewire-0
+  # System tray icon (KDE Plasma, GNOME AppIndicator, Waybar, Quickshell)
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  - name: sound-master
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm18/bin
+      env:
+        CARGO_HOME: /run/build/sound-master/cargo
+        LIBCLANG_PATH: /usr/lib/sdk/llvm18/lib
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --workspace
+      - install -Dm755 target/release/sound-masterd /app/bin/sound-masterd
+      - install -Dm755 target/release/sound-master-ui /app/bin/sound-master-ui
+      - install -Dm755 target/release/sound-master-ctl /app/bin/sound-master-ctl
+      - install -Dm755 packaging/flatpak/sound-master-launcher.sh /app/bin/sound-master-launcher
+      - install -Dm644 packaging/flatpak/io.github.milk4_org.sound_master.desktop /app/share/applications/io.github.milk4_org.sound_master.desktop
+      - install -Dm644 packaging/io.github.milk4_org.sound_master.metainfo.xml /app/share/metainfo/io.github.milk4_org.sound_master.metainfo.xml
+      # Export SVG icons matching $FLATPAK_ID so every DE & tray resolves them cleanly
+      - install -Dm644 packaging/icons/sound-master.svg /app/share/icons/hicolor/scalable/apps/io.github.milk4_org.sound_master.svg
+      - install -Dm644 packaging/icons/sound-master-muted.svg /app/share/icons/hicolor/scalable/apps/io.github.milk4_org.sound_master-muted.svg
+      # Generate PNG fallbacks for older X11 panels / docks that do not render SVGs cleanly
+      - |
+        if command -v rsvg-convert >/dev/null 2>&1; then
+          for size in 64 128 256 512; do
+            mkdir -p "/app/share/icons/hicolor/${size}x${size}/apps"
+            rsvg-convert -w "${size}" -h "${size}" packaging/icons/sound-master.svg \
+              -o "/app/share/icons/hicolor/${size}x${size}/apps/io.github.milk4_org.sound_master.png"
+            rsvg-convert -w "${size}" -h "${size}" packaging/icons/sound-master-muted.svg \
+              -o "/app/share/icons/hicolor/${size}x${size}/apps/io.github.milk4_org.sound_master-muted.png"
+          done
+        fi
+    sources:
+      - type: git
+        url: https://github.com/milk4-org/sound-master.git
+        tag: v0.1.2
+        commit: dfc981be3b035148f4e110deadff39797fa98531
+      - cargo-sources.json
