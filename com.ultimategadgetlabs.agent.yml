@@ -1,0 +1,117 @@
+app-id: com.ultimategadgetlabs.agent
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+separate-locales: false
+command: run.sh
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+  - --share=network
+  - --device=all
+  - --filesystem=home
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.StatusNotifierWatcher
+build-options:
+  append-path: /usr/lib/sdk/node24/bin
+  env:
+    npm_config_cache: /run/build/uhk-agent/flatpak-node/npm-cache
+    npm_config_offline: 'true'
+modules:
+  - name: uhk-agent
+    buildsystem: simple
+    build-commands:
+      # Install the dependencies of the root package and of every workspace package.
+      - npm ci --ignore-scripts --no-audit --no-fund
+      - |
+        set -e
+        for dir in packages/*/; do
+          if [ -f "${dir}package-lock.json" ]; then
+            echo "=== installing dependencies in ${dir}"
+            ( cd "${dir}" && npm ci --ignore-scripts --no-audit --no-fund )
+          fi
+        done
+      # Build all packages in dependency order. The patch drops the two steps that
+      # need the network (npm install into dist/, firmware download); both are
+      # replaced below with vendored sources. Called through the local binary so
+      # the node version guard in the prebuild script is not involved; the SDK's
+      # node24 extension already provides a supported version.
+      - node_modules/.bin/lerna run build
+      # Assemble the Electron application. Production dependencies are packed
+      # next to the bundled code, native modules are left outside the archive.
+      - mkdir -p stage
+      - cp -a packages/uhk-agent/dist/. stage/
+      # Dereference the workspace symlinks (uhk-common, uhk-usb) so the archive
+      # contains real files instead of links pointing outside the package.
+      - cp -aL packages/uhk-agent/node_modules stage/node_modules
+      - mkdir -p /app/main/resources
+      - node_modules/.bin/asar pack stage /app/main/resources/app.asar --unpack "*.node"
+      # Firmware and smart macro documentation are extra resources.
+      - mkdir -p /app/main/resources/packages
+      - cp -a firmware /app/main/resources/packages/firmware
+      - cp -a tmp/smart-macro-docs /app/main/resources/smart-macro-docs
+      # The application reads its udev rule and setup script from the resources
+      # directory (they are extraResources in the official builds).
+      - mkdir -p /app/main/resources/rules
+      - cp -a rules/50-uhk60.rules rules/setup-rules.sh /app/main/resources/rules/
+      # Electron runtime, shipped by the release with the application.
+      - cp -a electron/. /app/main
+      # electron-is-dev infers a development run from an executable named
+      # "electron", so the binary carries the product name like the official
+      # builds do.
+      - mv /app/main/electron /app/main/uhk-agent
+      - install -Dm755 run.sh ${FLATPAK_DEST}/bin/run.sh
+      - install -Dm644 ${FLATPAK_ID}.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 ${FLATPAK_ID}.metainfo.xml ${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml
+      - install -Dm644 ${FLATPAK_ID}.png ${FLATPAK_DEST}/share/icons/hicolor/512x512/apps/${FLATPAK_ID}.png
+    sources:
+      - type: git
+        url: https://github.com/UltimateHackingKeyboard/agent.git
+        tag: v11.0.1
+        commit: 048e0d9665c60175dc5fd6727c2fa87be097bad4
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+          is-main-source: true
+      - type: archive
+        url: https://github.com/UltimateHackingKeyboard/firmware/releases/download/v18.0.3/uhk-firmware-18.0.3.tar.gz
+        sha256: 8af3b53e07d42d2e0c6d158441aa5ff19e5618ab5a6eb20f9cc81e7ac13b76bf
+        dest: firmware
+      - type: archive
+        url: https://github.com/electron/electron/releases/download/v43.8.7/electron-v43.8.7-linux-x64.zip
+        sha256: 2f8e1a625c4f84bd7a6cbf1c0cb8d37a6ddb45050aab89be1adcbc818a5c1689
+        dest: electron
+        only-arches:
+          - x86_64
+      - type: archive
+        url: https://github.com/electron/electron/releases/download/v43.8.7/electron-v43.8.7-linux-arm64.zip
+        sha256: 896adbfc3e6002ba64e93a80ed59ac0fa7b266a483537ae4fb1cc328c852b61a
+        dest: electron
+        only-arches:
+          - aarch64
+      - type: patch
+        path: 0001-skip-network-build-steps.patch
+      - node-sources.json
+      - type: script
+        dest-filename: run.sh
+        commands:
+          - mkdir -p "${XDG_RUNTIME_DIR}/app/${FLATPAK_ID}"
+          - export TMPDIR="${XDG_RUNTIME_DIR}/app/${FLATPAK_ID}"
+          # Launched without an app path so Electron picks up resources/app.asar
+          # beside the binary and reports itself as packaged; that is what makes
+          # Agent resolve its resources directory to /app/main/resources.
+          - exec zypak-wrapper /app/main/uhk-agent "$@"
+      - type: file
+        path: com.ultimategadgetlabs.agent.desktop
+      - type: file
+        path: com.ultimategadgetlabs.agent.metainfo.xml
+      - type: file
+        path: com.ultimategadgetlabs.agent.png
