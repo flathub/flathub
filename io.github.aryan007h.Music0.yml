@@ -1,0 +1,125 @@
+app-id: io.github.aryan007h.Music0
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.openjdk21
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: music0
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  # Java 21 / Skiko needs X11 or XWayland; never pair --socket=wayland with
+  # --socket=fallback-x11, as that hides DISPLAY on Wayland sessions.
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  # Local music library reader; the stream cache and library DB stay inside the
+  # sandboxed XDG data/cache directories under ~/.var/app/io.github.aryan007h.Music0.
+  - --filesystem=xdg-music:ro
+  - --own-name=org.mpris.MediaPlayer2.musico-online
+  - --talk-name=org.freedesktop.Notifications
+
+modules:
+  # yt-dlp is used for the streaming fallback path and must live in /app/bin
+  # because the sandbox hides the host PATH. Built offline from the pinned
+  # source tarball with the pre-extracted yt-dlp-ejs wheel.
+  - name: deno
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 deno /app/bin/deno
+      - install -Dm644 LICENSE.md /app/share/licenses/deno/LICENSE.md
+      - DENO_NO_UPDATE_CHECK=1 /app/bin/deno --version
+    sources:
+      - type: archive
+        url: https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip
+        sha256: e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609
+        strip-components: 0
+      - type: file
+        url: https://raw.githubusercontent.com/denoland/deno/v2.9.8/LICENSE.md
+        sha256: f62497fffecc0852960c8d3e6934b9db86d16396e9b604072e923892cae3a588
+
+  - name: yt-dlp
+    buildsystem: simple
+    build-commands:
+      - python3 -m zipfile -e yt_dlp_ejs-0.8.0-py3-none-any.whl .
+      - make yt-dlp-extra
+      - python3 -c "import zipfile; n = set(zipfile.ZipFile('yt-dlp').namelist()); assert {'yt_dlp_ejs/yt/solver/core.min.js', 'yt_dlp_ejs/yt/solver/lib.min.js'} <= n"
+      - install -Dm755 yt-dlp /app/bin/yt-dlp
+      - install -Dm644 yt-dlp.1 /app/share/man/man1/yt-dlp.1
+      - install -Dm644 LICENSE /app/share/licenses/yt-dlp/LICENSE
+      - install -Dm644 yt_dlp_ejs-0.8.0.dist-info/licenses/LICENSE /app/share/licenses/yt-dlp-ejs/LICENSE
+      - /app/bin/yt-dlp --ignore-config --version
+    sources:
+      - type: archive
+        url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.tar.gz
+        sha256: 21f942d258d25cc4e60b4982a25c423460f0bebb835f38e6dfd1fcb140087f95
+      - type: file
+        url: https://files.pythonhosted.org/packages/py3/y/yt_dlp_ejs/yt_dlp_ejs-0.8.0-py3-none-any.whl
+        sha256: 79300e5fca7f937a1eeede11f0456862c1b41107ce1d726871e0207424f4bdb4
+        dest-filename: yt_dlp_ejs-0.8.0-py3-none-any.whl
+
+  # Builds the Rust JNI core and the Compose desktop image entirely inside the
+  # sandbox: Gradle 8.10.2 runs --offline against the vendored Maven repository,
+  # jpackage/jlink produce the app image and its JRE from the openjdk21 SDK.
+  - name: music0
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/openjdk21/bin:/usr/lib/sdk/rust-stable/bin
+      env:
+        JAVA_HOME: /usr/lib/sdk/openjdk21/jvm/openjdk-21
+        CARGO_HOME: /run/build/music0/cargo
+        GRADLE_USER_HOME: /run/build/music0/gradle-home
+        MAVEN_REPO: /run/build/music0/maven-repo
+    build-commands:
+      - cargo build --release --offline -p musico_core --lib
+      - install -Dm755 target/release/libmusico_online_lib.so android/desktopApp/resources/linux/libmusico_online_lib.so
+      - ./gradle-dist/bin/gradle -p android --offline --no-daemon --console=plain
+        --init-script /run/build/music0/flatpak/gradle-offline.gradle
+        -PmusicoVersionName=1.0.3 :desktopApp:createDistributable
+      - install -d /app/lib/music0 /app/bin
+      - cp -a android/desktopApp/build/compose/binaries/main/app/Music0/. /app/lib/music0/
+      - |
+        LAUNCHER_COUNT=$(find /app/lib/music0/bin -mindepth 1 -maxdepth 1 -type f -perm -0100 | wc -l)
+        [ "$LAUNCHER_COUNT" -eq 1 ] || { echo "Expected 1 executable launcher in /app/lib/music0/bin, found $LAUNCHER_COUNT" >&2; exit 1; }
+        LAUNCHER=$(find /app/lib/music0/bin -mindepth 1 -maxdepth 1 -type f -perm -0100)
+        printf '#!/bin/sh\nexport MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"\nexec "%s" "$@"\n' "$LAUNCHER" > /app/bin/music0
+        chmod 0755 /app/bin/music0
+      - install -Dm644 io.github.aryan007h.Music0.desktop /app/share/applications/io.github.aryan007h.Music0.desktop
+      - install -Dm644 io.github.aryan007h.Music0.metainfo.xml /app/share/metainfo/io.github.aryan007h.Music0.metainfo.xml
+      - install -Dm644 android/desktopApp/icons/32x32.png /app/share/icons/hicolor/32x32/apps/io.github.aryan007h.Music0.png
+      - install -Dm644 android/desktopApp/icons/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.aryan007h.Music0.png
+      - install -Dm644 android/desktopApp/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/io.github.aryan007h.Music0.png
+      - install -Dm644 android/desktopApp/icons/icon.png /app/share/icons/hicolor/512x512/apps/io.github.aryan007h.Music0.png
+      - install -Dm644 LICENSE /app/share/licenses/io.github.aryan007h.Music0/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/ARYAN007H/Music0/archive/refs/tags/v1.0.3.tar.gz
+        sha256: bc255ce70aff0940a7eeb4fff04995b397b7795a61c0e505fddaaa66feb46939
+        strip-components: 1
+      - type: archive
+        url: https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
+        sha256: 31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26
+        dest: gradle-dist
+        strip-components: 1
+      - gradle-sources.json
+      - cargo-sources.json
+      - type: inline
+        dest: flatpak
+        dest-filename: gradle-offline.gradle
+        contents: |
+          settingsEvaluated { settings ->
+              def repo = System.getenv("MAVEN_REPO")
+              settings.pluginManagement.repositories.clear()
+              settings.pluginManagement.repositories.maven { url = uri(repo) }
+              settings.dependencyResolutionManagement.repositories.clear()
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(repo) }
+          }
+      - type: file
+        path: io.github.aryan007h.Music0.desktop
+      - type: file
+        path: io.github.aryan007h.Music0.metainfo.xml
+      - type: patch
+        path: music0-jdk21.patch
