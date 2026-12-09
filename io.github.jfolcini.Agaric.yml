@@ -1,0 +1,53 @@
+# Local test build of this checkout; never submitted to Flathub (README.md).
+# cargo-sources.json and node-sources.json come from `just flathub-sources`, not git.
+app-id: io.github.jfolcini.Agaric
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node24
+command: agaric
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Voice notes and audio playback.
+  - --socket=pulseaudio
+  # LAN sync (mDNS, QUIC) and link previews.
+  - --share=network
+  # The webview saves exports as downloads.
+  - --filesystem=xdg-download
+  # Due-task notifications.
+  - --talk-name=org.freedesktop.Notifications
+  # Single instance: a second launch focuses the first.
+  - --own-name=com.agaric.app.SingleInstance
+modules:
+  - name: agaric
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node24/bin
+      env:
+        CARGO_HOME: /run/build/agaric/cargo
+        SQLX_OFFLINE: 'true'
+        XDG_CACHE_HOME: /run/build/agaric/flatpak-node/cache
+        npm_config_cache: /run/build/agaric/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+    build-commands:
+      # node24's npm predates package.json's engines.npm; drop the flag once it catches up.
+      - npm ci --engine-strict=false
+      - npm run build
+      - cargo --offline build --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --bin agaric --bin agaric-mcp
+      - install -Dm755 -t $FLATPAK_DEST/bin src-tauri/target/release/agaric src-tauri/target/release/agaric-mcp
+      - install -Dm644 -t $FLATPAK_DEST/share/applications packaging/flathub/$FLATPAK_ID.desktop
+      - install -Dm644 -t $FLATPAK_DEST/share/metainfo packaging/flathub/$FLATPAK_ID.metainfo.xml
+      - install -Dm644 -t $FLATPAK_DEST/share/licenses/$FLATPAK_ID LICENSE
+      - for s in 32 64 128 256 512; do install -Dm644 src-tauri/icons/${s}x${s}.png $FLATPAK_DEST/share/icons/hicolor/${s}x${s}/apps/$FLATPAK_ID.png; done
+    sources:
+      - type: git
+        url: https://github.com/jfolcini/agaric.git
+        tag: 1.0.5
+        commit: 324adc3bae4ecbe9f75f0ee6168a2d64edbb0f0a
+      - cargo-sources.json
+      - node-sources.json
