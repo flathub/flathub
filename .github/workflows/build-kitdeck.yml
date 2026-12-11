@@ -1,0 +1,51 @@
+name: Build KitDeck Flatpak
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Flatpak build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+
+      - name: Add Flathub
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub \
+            org.freedesktop.Platform//26.08 \
+            org.freedesktop.Sdk//26.08 \
+            org.electronjs.Electron2.BaseApp//26.08
+
+      - name: Build Flatpak bundle
+        run: |
+          rm -rf builddir repo
+          flatpak-builder --user --force-clean --repo=repo builddir io.github.voidworks_interactive.KitDeck.yml
+          flatpak build-bundle repo KitDeck-1.0.0.flatpak io.github.voidworks_interactive.KitDeck
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitDeck-Flatpak
+          path: KitDeck-1.0.0.flatpak
+          if-no-files-found: error
+
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create flatpak-1.0.0 \
+            KitDeck-1.0.0.flatpak \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "KitDeck 1.0.0 Flatpak" \
+            --notes "Direct Flatpak bundle built from the NEW-PR Flathub manifest." \
+            --clobber
