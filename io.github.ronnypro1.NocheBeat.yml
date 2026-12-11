@@ -1,0 +1,132 @@
+# Manifiesto para Flathub: igual al de packaging/flatpak, pero NocheBeat se baja
+# del repositorio (etiqueta + commit) en vez de usar la carpeta local.
+# Cada versión nueva: cambiar tag y commit (el bot de Flathub lo hace solo con x-checker-data).
+app-id: io.github.ronnypro1.NocheBeat
+runtime: org.kde.Platform
+runtime-version: '6.10'
+sdk: org.kde.Sdk
+base: io.qt.PySide.BaseApp
+base-version: '6.10'
+command: nochebeat
+cleanup-commands:
+  - /app/cleanup-BaseApp.sh
+finish-args:
+  - --share=ipc
+  - --share=network            # letras de LRCLIB (opcional) y aviso de versiones nuevas
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-music     # otras carpetas se eligen con el selector del sistema (portal)
+  - --filesystem=xdg-data/Trash  # papelera del usuario, para «Eliminar del disco…» si el portal no puede
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - '*.la'
+  - '*.a'
+modules:
+  # FFmpeg propio: el del runtime no trae MP3 ni AAC. El binario `ffmpeg` también lo usa
+  # el visualizador para leer el audio.
+  - name: ffmpeg
+    config-opts:
+      - --enable-shared
+      - --disable-static
+      - --enable-pic
+      - --disable-doc
+      - --disable-debug
+      - --disable-ffplay
+      - --disable-ffprobe
+      - --disable-autodetect
+      - --enable-zlib
+      - --disable-x86asm
+    sources:
+      - type: git
+        url: https://github.com/FFmpeg/FFmpeg.git
+        tag: n7.1.1
+        x-checker-data:
+          type: git
+          tag-pattern: ^n(7\.1(?:\.\d+)*)$
+
+  - name: libass
+    config-opts:
+      - --disable-static
+      - --disable-asm
+    cleanup:
+      - /share
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.4/libass-0.17.4.tar.gz
+        sha256: a886b3b80867f437bc55cff3280a652bfa0d37b43d2aff39ddf3c4f288b8c5a8
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib   # meson usaría lib64, y ni pkg-config ni el cargador buscan ahí
+      - -Dvulkan=disabled
+      - -Dopengl=disabled
+      - -Dd3d11=disabled
+      - -Dglslang=disabled
+      - -Dshaderc=disabled
+      - -Dlcms=disabled
+      - -Ddemos=false
+      - -Dtests=false
+    sources:
+      - type: git
+        url: https://github.com/haasn/libplacebo.git
+        tag: v7.360.1
+        commit: cee9b076f2c63104ccfd497fa79c39a867293ec4
+
+  # Solo la librería (libmpv): NocheBeat no usa el reproductor de mpv ni scripts.
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dvulkan=disabled
+      - -Dmanpage-build=disabled
+      - -Dbuild-date=false
+      - -Ddebug=false
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/v0.41.0.tar.gz
+        sha256: ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209
+
+  # PySide6 y NumPy ya vienen en io.qt.PySide.BaseApp.
+  - name: python-deps
+    buildsystem: simple
+    build-commands:
+      - pip3 install --no-index --find-links="file://${PWD}" --prefix=${FLATPAK_DEST} mutagen python-mpv
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/47/d8/a29e4e3991765e7ce4ed1f7e4074fe1ba9da03e0048639734de60f9cadb9/mutagen-1.48.1-py3-none-any.whl
+        sha256: 4f077fe87d3fc7fba259aa63d8c026b18382ca6a42ef37c61e16f1b1b5b82fe7
+      - type: file
+        url: https://files.pythonhosted.org/packages/22/f3/4c632eaacebfc62ab9414586137aecf6c0ea2a1e99708cf5a4c0dec13ae0/python_mpv-1.0.8-py3-none-any.whl
+        sha256: b5296403e990fb7348df4ca2211937a030f524bf638657bda7e45a00bc2df0cd
+
+  - name: nochebeat
+    buildsystem: simple
+    build-commands:
+      # Se copia el paquete tal cual (sin pip) a donde ya están PySide6, mutagen y python-mpv.
+      - PYVER=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])') &&
+        install -d /app/lib/python$PYVER/site-packages /app/bin &&
+        cp -r nochebeat /app/lib/python$PYVER/site-packages/ &&
+        find /app/lib/python$PYVER/site-packages/nochebeat -name __pycache__ -prune -exec rm -rf {} +
+      - printf '#!/bin/sh\nexec python3 -m nochebeat "$@"\n' > /app/bin/nochebeat && chmod +x /app/bin/nochebeat
+      - install -Dm644 packaging/linux/io.github.ronnypro1.NocheBeat.desktop -t /app/share/applications
+      - install -Dm644 packaging/linux/io.github.ronnypro1.NocheBeat.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 nochebeat/assets/nochebeat.svg /app/share/icons/hicolor/scalable/apps/io.github.ronnypro1.NocheBeat.svg
+    sources:
+      - type: git
+        url: https://github.com/ronnypro1/nochebeat.git
+        tag: v0.9.1
+        commit: 4abf6d13572ac15630628bfa81bef8f6a519517b
+        x-checker-data:
+          type: git
+          tag-pattern: ^v(\d+\.\d+\.\d+)$
