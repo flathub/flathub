@@ -1,0 +1,225 @@
+app-id: com._2ksbox._2ksbox
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: 2ksbox
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.mingw-w64
+  - org.freedesktop.Sdk.Extension.llvm22
+
+finish-args:
+  # gpu support
+  - --device=dri
+  # note: ideally we would use --device=all to get kvm and access to the host's
+  # cd drive and gamepad, but I want it to not have the scary message in the flathub
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --socket=pulseaudio
+  # add support for guest networking and optional shaders download
+  - --share=network
+
+build-options:
+  # rust for the launcher and players, mingw for the guest-tools iso,
+  # llvm for edk2 (we need to build it with some patches to support our custom
+  # win 11 drivers)
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/mingw-w64/bin:/usr/lib/sdk/llvm22/bin
+  env:
+    CARGO_HOME: /run/build/2ksbox/cargo
+    CARGO_NET_OFFLINE: 'true'
+    # qemu builds need python
+    QEMU_PYTHON: /usr/bin/python3
+    WINDOWS_DRIVERS_FROM: /run/build/2ksbox/build/windows-drivers
+
+modules:
+  # qemu needs distlib and falls back to pip's when not available, but latest
+  # pip versions changed apis in incompatible ways, so we need to install it
+  - name: python3-distlib
+    buildsystem: simple
+    build-commands:
+      - pip3 install --no-index --no-deps --prefix=/app distlib-0.4.4-py2.py3-none-any.whl
+    cleanup: ['*']
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/c1/2b/238f02a4927fa2e27aa995371d240a468b52e42eae44a678434aff736b38/distlib-0.4.4-py2.py3-none-any.whl
+        sha256: cf09d55b1e85a89576b036aeb71550bfd68320f3f21761ca329eadadad918638
+
+  # rsync makes it much more convenient to sync trees to apply the patch queue.
+  # it's removed from the final app
+  - name: rsync
+    config-opts:
+      - --disable-openssl
+      - --disable-xxhash
+      - --disable-zstd
+      - --disable-lz4
+      - --disable-md2man
+    cleanup: ['*']
+    sources:
+      - type: archive
+        url: https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz
+        sha256: a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8
+
+  # xorriso is used to make the guest-tools iso
+  # it's removed from the final app
+  - name: xorriso
+    cleanup: ['*']
+    sources:
+      - type: archive
+        url: https://www.gnu.org/software/xorriso/xorriso-1.5.8.pl02.tar.gz
+        sha256: b1455ecafbf0692ddafe1d71002a96f2ce2d77f4deae602678261ce033f97bc8
+
+  # xxd is used by qemu-3dfx's build. the official source comes from Vim's
+  # repository
+  # it's removed from the final app
+  - name: xxd
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+    build-commands:
+      - cc -O2 -o xxd xxd.c && install -Dm755 xxd -t ${FLATPAK_DEST}/bin
+    cleanup: ['*']
+    sources:
+      - type: file
+        url: https://raw.githubusercontent.com/vim/vim/refs/tags/v9.2.1499/src/xxd/xxd.c
+        sha256: f4f9812f9b83651e30040c83bd722651cc4656eb95b86a852edd1cd60e9b2fcd
+
+  - name: 2ksbox
+    buildsystem: simple
+    build-commands:
+      - cp -r qemu/subprojects/packagefiles/berkeley-softfloat-3/. qemu/subprojects/berkeley-softfloat-3/
+      - cp -r qemu/subprojects/packagefiles/berkeley-testfloat-3/. qemu/subprojects/berkeley-testfloat-3/
+      - scripts/prepare-qemu.sh
+      - scripts/prepare-dxvk.sh
+      # need to set explicit compiler flags because it uses -D_FORTIFY_SOURCE=3
+      # which clashes with acpica's
+      - env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS scripts/build-edk2.sh x86_64
+      - scripts/windows-drivers.sh fetch wddm viogpudo driver9x agent
+      - env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS guest-tools/build-wrappers.sh
+      # build-wrappers.sh skips drivers it can't build, such as a developer missing
+      # a tool. the package can't do the same, so we check if everything exists
+      - for d in DRIVER DRIVER9X WDDM WDDM64 WDDMARM OPENGL VOODOO2; do test -d guest-tools/out/iso/$d || { echo "the guest-tools ISO has no $d"; exit 1; }; done
+      - env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS scripts/build-virtio-win.sh x64
+      - scripts/build-deps.sh
+      - scripts/configure-qemu.sh --disable-download
+      - ninja -C build/qemu qemu-img libqemu-embed-i386.so libqemu-embed-x86_64.so
+      # the launcher and player are separate cargo workspaces, so they need to
+      # be built explicitly
+      - cd launcher-mitsuami && cargo build --release --locked --offline
+      - cd player-mitsuami && cargo build --release --locked --offline
+      # the player is a static 32bit build, so we need a second player build to
+      # run x64 machines
+      - cd player-mitsuami && cargo build --release --locked --offline --features qemu-x86_64 --target-dir target/qemu-x86_64
+      - scripts/configure-dxvk.sh
+      - ninja -C build/dxvk
+      - scripts/build-d3dpt-exec.sh
+      - scripts/package-linux.sh --no-build --prefix /app
+      - install -Dm755 build/d3dpt/libd3dpt_exec_remote.so -t /app/lib/2ksbox
+      - mkdir -p /app/lib/2ksbox/wine
+      - install -Dm644 packaging/linux/com._2ksbox._2ksbox.desktop -t /app/share/applications
+      # add an extra paragraph to the flathub description about optional device
+      # access to support all features
+      - mkdir -p /app/share/metainfo && python3 scripts/flatpak-metainfo.py packaging/linux/com._2ksbox._2ksbox.metainfo.xml /app/share/metainfo/com._2ksbox._2ksbox.metainfo.xml
+      - install -Dm644 packaging/icon/2ksbox-64.png /app/share/icons/hicolor/64x64/apps/com._2ksbox._2ksbox.png
+      - install -Dm644 packaging/icon/2ksbox-128.png /app/share/icons/hicolor/128x128/apps/com._2ksbox._2ksbox.png
+      - install -Dm644 packaging/icon/2ksbox-256.png /app/share/icons/hicolor/256x256/apps/com._2ksbox._2ksbox.png
+      - install -Dm644 packaging/icon/2ksbox-512.png /app/share/icons/hicolor/512x512/apps/com._2ksbox._2ksbox.png
+    sources:
+      - type: git
+        url: https://github.com/Roboport-Tecnologia/2ksbox.git
+        tag: v1.3.0
+        commit: 67426258de3bb17f2ae595d5193d668e29fbeced
+        # submodules will be cloned individually
+        disable-submodules: true
+      - type: git
+        url: https://gitlab.com/qemu-project/qemu.git
+        commit: 4fc49f46dc95d4a27de2509e7fceb2931e91faeb
+        dest: qemu
+        # we'll add specific qemu submodules manually
+        disable-submodules: true
+      - type: git
+        url: https://github.com/kjliew/qemu-3dfx.git
+        commit: d00e858c54ea920853c64ba1088fbda33f35ada1
+        dest: third_party/qemu-3dfx
+      - type: git
+        url: https://github.com/doitsujin/dxvk
+        commit: d7ac2580aa274a14a500e74edbe4ec6aae250e4a
+        dest: third_party/dxvk
+      - type: git
+        url: https://gitlab.com/qemu-project/berkeley-softfloat-3.git
+        commit: b64af41c3276f97f0e181920400ee056b9c88037
+        dest: qemu/subprojects/berkeley-softfloat-3
+      - type: git
+        url: https://gitlab.com/qemu-project/berkeley-testfloat-3.git
+        commit: e7af9751d9f9fd3b47911f51a5cfd08af256a9ab
+        dest: qemu/subprojects/berkeley-testfloat-3
+      - type: git
+        url: https://gitlab.com/qemu-project/keycodemapdb.git
+        commit: f5772a62ec52591ff6870b7e8ef32482371f22c6
+        dest: qemu/subprojects/keycodemapdb
+      - type: git
+        url: https://github.com/tianocore/edk2.git
+        commit: 4dfdca63a93497203f197ec98ba20e2327e4afe4
+        dest: build/deps/src/edk2
+      - type: file
+        url: https://github.com/open-acpica/acpica/archive/refs/tags/20260930.tar.gz
+        sha256: feddab0f42f1e01afa3b8ec04f3aaef5e61e891225b8dc8776953ca9f3df1449
+        dest: build/deps/src
+        dest-filename: acpica-20260930.tar.gz
+      # we use redhat's prebuilt virtio drivers as they are signed and work on
+      # windows 10/11 out of the box
+      - type: file
+        url: https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso
+        sha256: 303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d
+        dest: build/deps/src
+      # some of our guest binaries only build on windows and others need extra
+      # stuff to build on linux, so it's easier to publish and use the binaries
+      # directly from github
+      - type: file
+        url: https://github.com/Roboport-Tecnologia/2ksbox/releases/download/windows-drivers/wddm-5035dd56994043db.tar.gz
+        sha256: 9a9b3bd4b0c61129d75bee6c44a329a790c30b544e5bad9ecc4bffe6aba1cde7
+        dest: build/windows-drivers
+      - type: file
+        url: https://github.com/Roboport-Tecnologia/2ksbox/releases/download/windows-drivers/viogpudo-67b49dc9f41fd053.tar.gz
+        sha256: 99ad21d7da441b4678ec1a8cddb4016e220bf368123e72b40712e394e9e973d6
+        dest: build/windows-drivers
+      - type: file
+        url: https://github.com/Roboport-Tecnologia/2ksbox/releases/download/windows-drivers/driver9x-297713f3a206bec3.tar.gz
+        sha256: c106d94badbdb5090467b799633962b22f3e03ee95295ab2c1e90722498c6e8b
+        dest: build/windows-drivers
+      - type: file
+        url: https://github.com/Roboport-Tecnologia/2ksbox/releases/download/windows-drivers/agent-9a6197aed1e76adc.tar.gz
+        sha256: 692faf6e67a326268aeba0ff73a6ca71c4e655444aab5d97e3049ec7c19d7898
+        dest: build/windows-drivers
+      # we need to build a static glib for qemu to avoid conflicts with the
+      # player's glib, and it needs pcre2 and libslirp
+      - type: file
+        url: https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2
+        sha256: 53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384
+        dest: build/deps/src
+      - type: file
+        url: https://download.gnome.org/sources/glib/2.90/glib-2.90.2.tar.xz
+        sha256: edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd
+        dest: build/deps/src
+      # libslirp is linked to qemu, so it needs the same glib and is built together
+      - type: file
+        url: https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.8/libslirp-v4.9.8.tar.gz
+        sha256: 8e6419aba575d9b35a188ae3c1f2c4ba5140469100823561122bd890e5b94bae
+        dest: build/deps/src
+      # openssl is needed for for libtpms
+      - type: file
+        url: https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+        sha256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+        dest: build/deps/src
+      # libtpms provides the TPM 2.0 that win 11 machines need
+      - type: file
+        url: https://github.com/stefanberger/libtpms/archive/refs/tags/v0.10.3.tar.gz
+        sha256: 624b1bb12f0c491c1bcad7ea5255997a3b2620a05daae3d6ad0f803891cb4723
+        dest: build/deps/src
+        dest-filename: libtpms-0.10.3.tar.gz
+      # spice is used for the clipboard integration
+      - type: file
+        url: https://www.spice-space.org/download/releases/spice-protocol-0.14.5.tar.xz
+        sha256: baf58449f6e89d19f475899ad5fb9196fdc46c03cc53233f4e39cf2978f9cff7
+        dest: build/deps/src
+      - cargo-sources.json
