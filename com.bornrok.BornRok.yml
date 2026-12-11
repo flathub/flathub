@@ -1,0 +1,82 @@
+# ==========================================================================================
+# Flathub SUBMISSION manifest: Flathub BUILDS the client from source (the repo is public, GPL-3).
+#
+# Different from ../com.bornrok.BornRok.yml (our own bundle, which copies a locally built binary).
+# Flathub's builders have no network, so every dependency is either in the Freedesktop SDK 26.08
+# (SDL3, curl, HarfBuzz, libvorbis, libwebp, zstd, zlib) or a module below (bgfx + its shaderc).
+#
+# A release = a git tag in uaOpenKore/BornRok; bump `tag` + `commit` below (x-checker-data lets the
+# Flathub bot open that PR by itself). See docs/flathub-submission.md.
+# Local test:  flatpak-builder --user --force-clean --install-deps-from=flathub build/flathub-test \
+#                packaging/flatpak/flathub/com.bornrok.BornRok.yml
+# ==========================================================================================
+app-id: com.bornrok.BornRok
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: bornrok
+
+finish-args:
+  # x11, not wayland+fallback-x11: the client's SDL window is opened through X11/XWayland.
+  - --socket=x11
+  - --socket=pulseaudio
+  - --share=ipc
+  - --share=network        # the in-client patcher (game data) + the game server
+  # GPU + gamepads; --device=input would need flatpak >= 1.15.6 (linter: finish-args-no-required-flatpak).
+  - --device=all
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib64/cmake
+  - '*.a'
+  - /share/licences
+  - /bin/shaderc
+  - /bin/bin2c
+  - /bin/libdxcompiler.so
+  - /bin/geometryc
+  - /bin/texturec
+
+modules:
+  # bgfx 1.175 (same version as vcpkg-ports/bgfx) via bgfx.cmake: static libs + the shaderc/bin2c tools
+  # the client build needs to compile and embed its shaders. The tools are removed by `cleanup` above.
+  - name: bgfx
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBGFX_LIBRARY_TYPE=STATIC
+      - -DBGFX_AMALGAMATED=ON
+      - -DBGFX_BUILD_EXAMPLES=OFF
+      - -DBGFX_BUILD_TOOLS=ON
+      - -DBGFX_BUILD_TOOLS_GEOMETRY=OFF
+      - -DBGFX_BUILD_TOOLS_TEXTURE=OFF
+      - -DBGFX_OPENGLES_VERSION=30
+      - -DBGFX_CONFIG_MULTITHREADED=ON
+      - -DBGFX_INSTALL=ON
+    sources:
+      - type: archive
+        url: https://github.com/bkaradzic/bgfx.cmake/releases/download/v1.175.9677-624/bgfx.cmake.v1.175.9677-624.tar.gz
+        sha256: edd70c7ce29d5d9dc5929401de2c43c408238ff2557253534f4e96bc981ba7da
+
+  - name: bornrok
+    buildsystem: simple
+    build-commands:
+      - cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/app -DCLIENT_BUILD_TESTS=OFF -DCLIENT_BUILD_AVX2=OFF
+      - cmake --build _build
+      - install -Dm755 _build/src/BornRok /app/bin/bornrok
+      # Game data goes to the per-user folder (~/.var/app/com.bornrok.BornRok/data/uaro/client); the marker
+      # also stops the patcher from trying to replace the read-only exe (Flathub updates the program).
+      - touch /app/bin/bornrok-userdata.txt
+      - install -Dm644 packaging/flatpak/com.bornrok.BornRok.desktop -t /app/share/applications/
+      - install -Dm644 packaging/flatpak/com.bornrok.BornRok.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 packaging/flatpak/icon.png /app/share/icons/hicolor/256x256/apps/com.bornrok.BornRok.png
+      - install -Dm644 packaging/flatpak/icon-128.png /app/share/icons/hicolor/128x128/apps/com.bornrok.BornRok.png
+    sources:
+      - type: git
+        url: https://github.com/uaOpenKore/BornRok.git
+        tag: v0.0.213.0
+        commit: a7a2fa78e5d96955e33f817894e2df7e047d786a
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
