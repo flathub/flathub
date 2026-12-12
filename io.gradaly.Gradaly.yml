@@ -1,0 +1,60 @@
+app-id: io.gradaly.Gradaly
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: gradaly
+
+finish-args:
+  # GUI (Wayland preferred, X11 fallback) + GPU acceleration for WebKitGTK
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Network access for BYOK AI providers (Gemini, OpenAI, Anthropic, Mistral, OpenRouter, etc.)
+  - --share=network
+  # Default Gradaly workspace folder (~/Documents/Gradaly) + native file portals for custom workspaces
+  - --filesystem=xdg-documents
+
+modules:
+  - name: gradaly
+    buildsystem: simple
+    build-commands:
+      # Extract official Tauri .deb package (binary + bundled offline OCR models + icons)
+      - ar x gradaly.deb
+      - mkdir -p /tmp/gradaly-deb
+      - tar -xf data.tar.* -C /tmp/gradaly-deb
+      - install -Dm755 /tmp/gradaly-deb/usr/bin/gradaly /app/bin/gradaly
+      # Copy bundled offline OCR models and resources (Tauri resolves resources relative to /usr/lib/Gradaly -> /app/lib/Gradaly)
+      - |
+        if [ -d /tmp/gradaly-deb/usr/lib/Gradaly ]; then
+          mkdir -p /app/lib
+          cp -a /tmp/gradaly-deb/usr/lib/Gradaly /app/lib/Gradaly
+        fi
+      # Install hicolor icons renamed to the Flatpak app-id
+      - |
+        for size in 32x32 128x128 256x256@2; do
+          src="/tmp/gradaly-deb/usr/share/icons/hicolor/${size}/apps/gradaly.png"
+          if [ -f "$src" ]; then
+            install -Dm644 "$src" "/app/share/icons/hicolor/${size}/apps/io.gradaly.Gradaly.png"
+          fi
+        done
+      # Install desktop file & AppStream metainfo
+      - install -Dm644 io.gradaly.Gradaly.desktop /app/share/applications/io.gradaly.Gradaly.desktop
+      - install -Dm644 io.gradaly.Gradaly.metainfo.xml /app/share/metainfo/io.gradaly.Gradaly.metainfo.xml
+    sources:
+      - type: file
+        dest-filename: gradaly.deb
+        only-arches:
+          - x86_64
+        url: https://github.com/gradaly/gradaly-website/releases/download/v6.2.7/Gradaly_6.2.7_amd64.deb
+        sha256: fef4cd2771cbc04ada5c9b5a203ecb801e35ed68015fecd507c6ddca60847308
+      - type: file
+        dest-filename: gradaly.deb
+        only-arches:
+          - aarch64
+        url: https://github.com/gradaly/gradaly-website/releases/download/v6.2.7/Gradaly_6.2.7_arm64.deb
+        sha256: 2f0645ee09dc4c3f548acab6ed395ba27aa0c6808029ddf9e2c1f5ceab351626
+      - type: file
+        path: io.gradaly.Gradaly.desktop
+      - type: file
+        path: io.gradaly.Gradaly.metainfo.xml
