@@ -1,0 +1,74 @@
+app-id: io.onlykey.OnlyKey-App
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+command: start-onlykey-app
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=network
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Saved backups go to the Downloads folder, restore and firmware files
+  # are picked through the file chooser portal.
+  - --filesystem=xdg-download
+  # "Open at login" writes ~/.config/autostart/OnlyKey.desktop on the host.
+  - --filesystem=xdg-config/autostart:create
+  # The OnlyKey is opened as raw HID (/dev/hidraw*) by chrome.hid. Neither
+  # the USB portal nor --usb covers hidraw. The host still needs the udev rule.
+  - --device=all
+modules:
+  - name: onlykey-app
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node24/bin
+      env:
+        XDG_CACHE_HOME: /run/build/onlykey-app/flatpak-node/cache
+        npm_config_cache: /run/build/onlykey-app/flatpak-node/npm-cache
+        npm_config_nodedir: /usr/lib/sdk/node24
+        npm_config_offline: 'true'
+    build-commands:
+      - cd onlykey-app && npm ci --ignore-scripts
+      - cd onlykey-app && npm run build
+      - mkdir -p /app/lib/onlykey
+      - cp -a nwjs/. /app/lib/onlykey/
+      - cd onlykey-app && node stage.mjs /app/lib/onlykey
+      - install -Dm755 start-onlykey-app.sh /app/bin/start-onlykey-app
+      - install -Dm644 onlykey-app/resources/linux/flatpak/io.onlykey.OnlyKey-App.desktop -t /app/share/applications
+      - install -Dm644 onlykey-app/resources/linux/flatpak/io.onlykey.OnlyKey-App.metainfo.xml -t /app/share/metainfo
+      - |
+        for s in 16 48 128; do
+          install -Dm644 onlykey-app/resources/onlykey_logo_$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.onlykey.OnlyKey-App.png
+        done
+      - install -Dm644 onlykey-app/resources/linux/49-onlykey.rules -t /app/share/onlykey
+    sources:
+      - type: git
+        url: https://github.com/trustcrypto/OnlyKey-App.git
+        commit: 503ca4fb61ef80652785dfffa2cd53204b5d28c4
+        dest: onlykey-app
+      - type: patch
+        path: setup-account-count.patch
+        dest: onlykey-app
+      - type: archive
+        url: https://dl.nwjs.io/v0.104.1/nwjs-v0.104.1-linux-x64.tar.gz
+        sha256: 97913a7675784088c4bfd40f1930a2f6fcd610339dc9a2774f5908f906f3448b
+        dest: nwjs
+        only-arches:
+          - x86_64
+      - type: archive
+        url: https://dl.nwjs.io/v0.121.0/nwjs-v0.121.0-linux-arm64.tar.gz
+        sha256: db0d779bcf9df1df2b067b0ad0ca2a3bbc1335d03fc15d431f71e3df35a59f5e
+        dest: nwjs
+        only-arches:
+          - aarch64
+      - generated-sources.json
+      - type: file
+        path: stage.mjs
+        dest: onlykey-app
+      - type: file
+        path: start-onlykey-app.sh
