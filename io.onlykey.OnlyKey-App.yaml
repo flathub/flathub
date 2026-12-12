@@ -5,7 +5,7 @@ sdk: org.freedesktop.Sdk
 base: org.electronjs.Electron2.BaseApp
 base-version: '26.08'
 sdk-extensions:
-  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.node24
 command: start-onlykey-app
 separate-locales: false
 finish-args:
@@ -13,20 +13,24 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=network
-  - --filesystem=home
-  - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
-  # USB/HID access for the OnlyKey, the host still needs the udev rule
+  # Saved backups go to the Downloads folder, restore and firmware files
+  # are picked through the file chooser portal.
+  - --filesystem=xdg-download
+  # "Open at login" writes ~/.config/autostart/OnlyKey.desktop on the host.
+  - --filesystem=xdg-config/autostart:create
+  # The OnlyKey is opened as raw HID (/dev/hidraw*) by chrome.hid. Neither
+  # the USB portal nor --usb covers hidraw. The host still needs the udev rule.
   - --device=all
 modules:
   - name: onlykey-app
     buildsystem: simple
     build-options:
-      append-path: /usr/lib/sdk/node22/bin
+      append-path: /usr/lib/sdk/node24/bin
       env:
         XDG_CACHE_HOME: /run/build/onlykey-app/flatpak-node/cache
         npm_config_cache: /run/build/onlykey-app/flatpak-node/npm-cache
-        npm_config_nodedir: /usr/lib/sdk/node22
+        npm_config_nodedir: /usr/lib/sdk/node24
         npm_config_offline: 'true'
     build-commands:
       - cd onlykey-app && npm ci --ignore-scripts
@@ -35,8 +39,8 @@ modules:
       - cp -a nwjs/. /app/lib/onlykey/
       - cd onlykey-app && node stage.mjs /app/lib/onlykey
       - install -Dm755 start-onlykey-app.sh /app/bin/start-onlykey-app
-      - install -Dm644 io.onlykey.OnlyKey-App.desktop -t /app/share/applications
-      - install -Dm644 io.onlykey.OnlyKey-App.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 onlykey-app/resources/linux/flatpak/io.onlykey.OnlyKey-App.desktop -t /app/share/applications
+      - install -Dm644 onlykey-app/resources/linux/flatpak/io.onlykey.OnlyKey-App.metainfo.xml -t /app/share/metainfo
       - |
         for s in 16 48 128; do
           install -Dm644 onlykey-app/resources/onlykey_logo_$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.onlykey.OnlyKey-App.png
@@ -45,7 +49,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/trustcrypto/OnlyKey-App.git
-        commit: 3cb2633e0b358157937ece1199d294be5ca5778c
+        commit: 503ca4fb61ef80652785dfffa2cd53204b5d28c4
         dest: onlykey-app
       - type: patch
         path: setup-account-count.patch
@@ -62,7 +66,3 @@ modules:
         dest: onlykey-app
       - type: file
         path: start-onlykey-app.sh
-      - type: file
-        path: io.onlykey.OnlyKey-App.desktop
-      - type: file
-        path: io.onlykey.OnlyKey-App.metainfo.xml
