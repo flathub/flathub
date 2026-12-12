@@ -13,11 +13,12 @@ build-options:
 finish-args:
   - --device=all
   - --socket=wayland
-  - --socket=fallback-x11
+  - --socket=x11 # Required to run games via Proton
   - --socket=pulseaudio
   - --share=ipc
   - --share=network
-  - --env=PATH=/app/bin:/usr/bin:/app/runtimes/bin
+  - --allow=multiarch
+  - --env=PATH=/app/bin:/usr/bin:/app/runtimes/bin:/app/proton/bin
 command: bdgm-play
 
 add-extensions:
@@ -27,6 +28,21 @@ add-extensions:
     merge-dirs: bin
     autodelete: true
     no-autodownload: true
+  org.freedesktop.Platform.Compat.i386:
+    directory: lib/i386-linux-gnu
+    version: "26.08"
+  org.freedesktop.Platform.GL32:
+    directory: lib/i386-linux-gnu/GL
+    version: "1.4"
+    versions: "26.08;1.4"
+    subdirectories: true
+    no-autodownload: true
+    autodelete: false
+    add-ld-path: lib
+    merge-dirs: vulkan/icd.d;glvnd/egl_vendor.d;egl/egl_external_platform.d;OpenCL/vendors;lib/dri;lib/d3d;lib/gbm;vulkan/explicit_layer.d;vulkan/implicit_layer.d
+    download-if: active-gl-driver
+    enable-if: active-gl-driver
+    autoprune-unless: active-gl-driver
 
 modules:
   - name: bdgm-play
@@ -54,3 +70,51 @@ modules:
       # - /usr/lib/sdk/dotnet8/bin/install.sh
       - mkdir -p /app/lib/dotnet
       - cp -r /usr/lib/sdk/dotnet8/lib/{dotnet,host,shared} /app/lib/dotnet
+
+  - name: proton-x64
+    buildsystem: simple
+    subdir: proton/files
+    build-options:
+      strip: false
+      no-debuginfo: true
+    only-arches:
+      - x86_64
+    sources:
+      - type: archive
+        url: https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-17/GE-Proton11-17-x86_64.tar.gz
+        sha256: 2ea856b78585da26858095001c2f41daae4b418c024d26aa752e7b260fe94c78
+        dest: proton
+      - type: inline
+        dest-filename: ld.so.conf
+        contents: |
+          /app/lib/i386-linux-gnu
+    build-commands:
+      - mkdir -p ${FLATPAK_DEST}/proton
+      - chmod -R u+rwX,go+rX .
+      - cp -a . ${FLATPAK_DEST}/proton/
+      - mkdir -p /app/lib/i386-linux-gnu /app/lib/i386-linux-gnu/GL
+      - install -Dm644 ../../ld.so.conf -t /app/etc
+
+  - name: proton-arm64
+    buildsystem: simple
+    subdir: proton/files
+    build-options:
+      strip: false
+      no-debuginfo: true
+    only-arches:
+      - aarch64
+    sources:
+      - type: archive
+        url: https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-17/GE-Proton11-17-aarch64.tar.gz
+        sha256: c752f78fd5548681e191c671cf076094fe14ef6466d4440e45863ade0c6e80b5
+        dest: proton
+      - type: inline
+        dest-filename: ld.so.conf
+        contents: |
+          /app/lib/i386-linux-gnu
+    build-commands:
+      - mkdir -p ${FLATPAK_DEST}/proton
+      - chmod -R u+rwX,go+rX .
+      - cp -a . ${FLATPAK_DEST}/proton/
+      - mkdir -p /app/lib/i386-linux-gnu /app/lib/i386-linux-gnu/GL
+      - install -Dm644 ../../ld.so.conf -t /app/etc
