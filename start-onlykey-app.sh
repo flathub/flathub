@@ -11,7 +11,7 @@ case " $* " in
     done
     ;;
 esac
-# NW.js 0.104.1 uses X11 unless told otherwise, even on a Wayland session
+# On a Wayland session, start NW.js on Wayland rather than through XWayland
 if [ -n "$WAYLAND_DISPLAY" ]; then
   set -- --ozone-platform=wayland "$@"
 fi
