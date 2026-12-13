@@ -1,0 +1,62 @@
+# Flatpak manifest — com.omgesce11.Cracknostu
+#
+# Kaynaktan derler: Vite arayüzü + Electron masaüstü paketi. Flathub'ın
+# çevrimdışı derleme kuralı için `flatpak-node-generator` ile üretilen
+# `node-sources.json` bu dosyanın yanındadır; `sources` listesine eklenmiştir.
+#
+# Yerel deneme:
+#   flatpak-builder --force-clean --user --install build packaging/flathub/com.omgesce11.Cracknostu.yml
+#
+# Uygulama kimliği Tauri/electron-builder kimliğiyle aynıdır:
+#   app.cracknostu.desktop → com.omgesce11.Cracknostu (Flathub App-ID)
+app-id: com.omgesce11.Cracknostu
+runtime: org.freedesktop.Platform
+runtime-version: "24.08"
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: "24.08"
+command: cracknostu
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --env=ELECTRON_OZONE_PLATFORM_HINT=auto
+modules:
+  - name: cracknostu
+    buildsystem: simple
+    build-options:
+      # npm ve Electron ikilisi derleme sırasında önbellekten gelir; Flathub
+      # incelemesinde `flatpak-node-generator` kaynakları kullanılır.
+      env:
+        npm_config_cache: /run/build/cracknostu/flatpak-node/npm-cache
+    build-commands:
+      - npm ci --offline --ignore-scripts --include=dev
+      - npm run build
+      - npx electron-builder --linux dir --publish never --config.electronDist=electron-dist
+      - install -d /app/cracknostu /app/bin /app/share/applications /app/share/metainfo /app/share/icons/hicolor/512x512/apps
+      - cp -a release/linux-unpacked/. /app/cracknostu/
+      - ln -sf /app/cracknostu/cracknostu /app/bin/cracknostu
+      - install -Dm644 packaging/flathub/com.omgesce11.Cracknostu.desktop /app/share/applications/com.omgesce11.Cracknostu.desktop
+      - install -Dm644 packaging/flathub/com.omgesce11.Cracknostu.metainfo.xml /app/share/metainfo/com.omgesce11.Cracknostu.metainfo.xml
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.omgesce11.Cracknostu.png
+    sources:
+      - type: git
+        url: https://github.com/OMGesce11/Cracknostu.git
+        branch: main
+      # `flatpak-node-generator npm package-lock.json` ile üretildi; npm ci
+      # çevrimdışı kurulum için cache düzeni bu dosyadan gelir.
+      - node-sources.json
+      - type: archive
+        url: https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-linux-x64.zip
+        sha256: 12d485d751fd7b301898d7186704f8826e639d9d246be12edc7f3bb0090e768d
+        dest: electron-dist
+        only-arches:
+          - x86_64
+      # `flatpak-node-generator npm package-lock.json -o node-sources.json`
+      # çıktısını buraya ekleyin (Flathub zorunlu çevrimdışı npm önbelleği).
