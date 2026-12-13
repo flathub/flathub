@@ -1,0 +1,202 @@
+# TekLan VPN for Flathub. The app is the released DEB from pkg.teklanvpn.com, unchanged; this sandbox adds the
+# NetworkManager tools the app drives (nmcli and libnm for Python), ip and ping.
+#
+# The app recognizes the sandbox (native/src/sandbox.rs): it runs these packaged tools, talks to the host's
+# NetworkManager over the system bus, reads the host's OpenVPN version (host-os:ro) and hides the kill switch, which
+# needs a root helper. New release: packaging/update-stores.py.
+id: com.teklanvpn.TekLanVPN
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: teklanvpn-desktop
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # The account API, the tunnels' own traffic, latency and speed checks.
+  - --share=network
+  # ProtoTek attaches to the tun device NetworkManager makes for it (/dev/net/tun). Includes the GPU (dri).
+  # Flatpak has no narrower grant for one device node (only dri, kvm, shm, input, usb and all), and NetworkManager
+  # has no API that hands a tun file descriptor to a client: the engine opens /dev/net/tun and attaches by name.
+  - --device=all
+  # Every tunnel is a NetworkManager connection: WireGuard, OpenVPN and ProtoTek's tun profile.
+  - --system-talk-name=org.freedesktop.NetworkManager
+  # The connect check reads the VPN link's DNS from systemd-resolved (there's no resolvectl in the sandbox).
+  - --system-talk-name=org.freedesktop.resolve1
+  # The saved sign-in lives in the desktop's Secret Service (GNOME Keyring, KWallet).
+  - --talk-name=org.freedesktop.secrets
+  # Location alerts.
+  - --talk-name=org.freedesktop.Notifications
+  # The tray icon (StatusNotifier). Its image goes to $XDG_RUNTIME_DIR/app/<app ID>, which the host can read.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Read only: NetworkManager's VPN plug-in list and the version of the OpenVPN engine it will run.
+  - --filesystem=host-os:ro
+  - --env=GI_TYPELIB_PATH=/app/lib/girepository-1.0
+# The GNOME 51 SDK's CMake installs to lib64 unless told otherwise, and only /app/lib is on the library path
+# (libayatana-indicator then can't find ayatana-ido).
+build-options:
+  libdir: /app/lib
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+  - /share/gtk-doc
+  - /share/vala
+  - '*.la'
+  - '*.a'
+modules:
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+
+  # NetworkManager needs libndp to build (its daemon isn't used here).
+  - name: libndp
+    buildsystem: autotools
+    sources:
+      - type: git
+        url: https://github.com/jpirko/libndp.git
+        tag: v1.9
+        commit: 2730638bf88984b09531813974f9bd14e1a50165
+    cleanup:
+      - /bin
+      - /sbin
+
+  # libnm (with its GObject introspection data, for the app's Python helpers) and nmcli. Everything the daemon
+  # alone would need is switched off; only libnm, nmcli and the typelib are kept.
+  - name: NetworkManager
+    buildsystem: meson
+    config-opts:
+      - -Dsystemdsystemunitdir=no
+      - -Dsystemdsystemgeneratordir=no
+      - -Dudev_dir=no
+      - -Ddbus_conf_dir=/app/share/dbus-1/system.d
+      - -Dsession_tracking=no
+      - -Dsession_tracking_consolekit=false
+      - -Dsuspend_resume=auto
+      - -Dpolkit=false
+      - -Dselinux=false
+      - -Dsystemd_journal=false
+      - -Dlibaudit=no
+      - -Dwext=false
+      - -Dwifi=false
+      - -Diwd=false
+      - -Dppp=false
+      - -Dmodem_manager=false
+      - -Dofono=false
+      - -Dconcheck=false
+      - -Dteamdctl=false
+      - -Dovs=false
+      - -Dnmcli=true
+      - -Dnmtui=false
+      - -Dnm_cloud_setup=false
+      - -Dbluez5_dun=false
+      - -Dnbft=false
+      - -Dclat=false
+      - -Dfirewalld_zone=false
+      - -Dintrospection=true
+      - -Dvapi=false
+      - -Ddocs=false
+      - -Dman=false
+      - -Dtests=no
+      - -Dlibpsl=false
+      - -Dqt=false
+      - -Dreadline=libreadline
+      - -Dcrypto=gnutls
+      - -Dconfig_plugins_default=keyfile
+      - -Difupdown=false
+    sources:
+      - type: git
+        url: https://github.com/NetworkManager/NetworkManager.git
+        tag: 1.58.1
+        commit: 7406dfbcc35beed79bf2734e3e7376ead320bd99
+    cleanup:
+      - /etc
+      - /lib/NetworkManager/conf.d
+      - /lib/NetworkManager/dispatcher.d
+      - /libexec
+      - /sbin
+      - /share/dbus-1
+      - /share/polkit-1
+      - /var
+
+  # NetworkManager-openvpn's import plug-in only (no GTK editor, no service): the app imports its OpenVPN profile
+  # with it. The host's own NetworkManager-openvpn runs the connection, so this is the oldest release the supported
+  # distributions ship (1.10.2: Ubuntu 24.04, Debian 12). A newer plug-in writes settings an older host service
+  # refuses (1.12 adds challenge-response-flags: "property invalid or not supported"); newer services read older
+  # profiles. 1.10.2 has tls-crypt-v2.
+  - name: NetworkManager-openvpn
+    buildsystem: autotools
+    config-opts:
+      - --without-gnome
+      - --disable-static
+    sources:
+      # The release tarball: the git tree's autogen.sh runs configure itself, without these options.
+      - type: archive
+        url: https://download.gnome.org/sources/NetworkManager-openvpn/1.10/NetworkManager-openvpn-1.10.2.tar.xz
+        sha256: 62f0f2a8782221b923f212ac2a8ebbc1002efd6a90ee945dad4adfb56d076d21
+    cleanup:
+      - /libexec
+      - /share/dbus-1
+      - /share/metainfo
+      - /share/locale
+
+  # ip (addresses and routes, read only).
+  - name: iproute2
+    buildsystem: simple
+    sources:
+      - type: git
+        url: https://github.com/iproute2/iproute2.git
+        tag: v7.3.0
+        commit: 19d1276f766daa458fb55096edb38818a7d19606
+    # Only lib and ip, through the top Makefile (it sets the include path). No libbpf: the runtime doesn't ship it.
+    build-commands:
+      - ./configure --prefix=/app --libbpf_force off
+      - make SUBDIRS="lib ip"
+      - install -Dm755 ip/ip /app/bin/ip
+
+  # ping (location latency). Unprivileged ICMP sockets, which every supported desktop allows.
+  - name: iputils
+    buildsystem: meson
+    config-opts:
+      - -DBUILD_ARPING=false
+      - -DBUILD_CLOCKDIFF=false
+      - -DBUILD_TRACEPATH=false
+      - -DBUILD_MANS=false
+      - -DBUILD_HTML_MANS=false
+      - -DUSE_CAP=false
+      - -DUSE_IDN=false
+      - -DUSE_GETTEXT=false
+      - -DSKIP_TESTS=true
+    sources:
+      - type: git
+        url: https://github.com/iputils/iputils.git
+        tag: '20250605'
+        commit: 6e1cb146547eb6fbb127ffc8397a9241be0d33c2
+
+  - name: teklan-vpn
+    buildsystem: simple
+    sources:
+      - type: file
+        url: https://pkg.teklanvpn.com/apt/pool/stable/tek-lan-vpn_5.3.1_amd64.deb
+        sha256: 5362cd382eed767be7993d532e0a3304d832b84ec48ce22b1f36ec5cbd583d25
+        dest-filename: teklan-vpn.deb
+        only-arches:
+          - x86_64
+      - type: file
+        path: com.teklanvpn.TekLanVPN.metainfo.xml
+      - type: file
+        path: com.teklanvpn.TekLanVPN.desktop
+    build-commands:
+      - mkdir deb && cd deb && ar x ../teklan-vpn.deb && tar -xf data.tar.*
+      - install -Dm755 deb/usr/bin/teklanvpn-desktop /app/bin/teklanvpn-desktop
+      - install -Dm755 deb/usr/lib/teklan-vpn/teklan-prototek-client /app/lib/teklan-vpn/teklan-prototek-client
+      - install -Dm644 deb/usr/lib/teklan-vpn/channel /app/lib/teklan-vpn/channel
+      - install -Dm644 deb/usr/share/doc/teklan-vpn/teklan-prototek-NOTICES.txt /app/share/doc/teklan-vpn/teklan-prototek-NOTICES.txt
+      - |
+        for icon in deb/usr/share/icons/hicolor/*/apps/teklanvpn-desktop.png; do
+          size=$(basename "$(dirname "$(dirname "$icon")")")
+          # The DEB's 256x256@2 icon is 256 pixels square.
+          case "$size" in 256x256@2) size=256x256 ;; *@*) continue ;; esac
+          install -Dm644 "$icon" "/app/share/icons/hicolor/$size/apps/com.teklanvpn.TekLanVPN.png"
+        done
+      - install -Dm644 com.teklanvpn.TekLanVPN.desktop /app/share/applications/com.teklanvpn.TekLanVPN.desktop
+      - install -Dm644 com.teklanvpn.TekLanVPN.metainfo.xml /app/share/metainfo/com.teklanvpn.TekLanVPN.metainfo.xml
