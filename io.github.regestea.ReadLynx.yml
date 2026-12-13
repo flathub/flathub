@@ -1,0 +1,90 @@
+# Flathub manifest — builds ReadLynx from source (the release tarball plus
+# the offline npm sources in generated-sources.json), then packs the
+# electron-builder `dir` output exactly like the direct GitHub bundle in
+# packaging/flatpak/. This file is the one submitted to flathub/flathub;
+# keep it in sync with the copies of the desktop file, metainfo and wrapper
+# alongside it.
+app-id: io.github.regestea.ReadLynx
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '25.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+command: readlynx
+separate-locales: false
+finish-args:
+  # X11/XShm for Chromium; Wayland for native sessions (falls back to
+  # XWayland via fallback-x11).
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # AI features talk to the provider endpoints the user configured.
+  - --share=network
+  # GPU acceleration (PDF rendering / Chromium compositing).
+  - --device=dri
+  # Import/export of user documents and library backups anywhere in home.
+  - --filesystem=home
+  # Correct cursor scaling on HiDPI Wayland sessions.
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+  # Deleted books go to the desktop trash (gio) instead of plain unlink.
+  - --env=ELECTRON_TRASH=gio
+build-options:
+  append-path: /usr/lib/sdk/node24/bin
+  env:
+    NPM_CONFIG_LOGLEVEL: info
+modules:
+  - name: readlynx
+    buildsystem: simple
+    subdir: src
+    build-options:
+      env:
+        XDG_CACHE_HOME: /run/build/readlynx/flatpak-node/cache
+        npm_config_cache: /run/build/readlynx/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+    build-commands:
+      # Install npm dependencies from the offline cache flatpak-builder
+      # populated out of generated-sources.json.
+      - npm install --offline
+      # Build the renderer, then package with electron-builder's `dir`
+      # target. npmRebuild is off: better-sqlite3 ships an N-API prebuild
+      # (prebuilds/linux-x64.node) that works unchanged in Electron, and
+      # rebuilding it would need network access for Electron headers.
+      - |
+        . ../flatpak-node/electron-builder-arch-args.sh
+        npm run build
+        npx electron-builder $ELECTRON_BUILDER_ARCH_ARGS --linux dir -c.npmRebuild=false --publish never
+      # Bundle app and dependencies (same layout as packaging/flatpak/).
+      - cp -a release/linux-unpacked /app/lib/io.github.regestea.ReadLynx
+      # Launcher wrapper (zypak redirects Chromium's sandbox into ours).
+      - install -Dm755 ../readlynx.sh /app/bin/readlynx
+      # Desktop integration + AppStream metadata.
+      - install -Dm644 ../io.github.regestea.ReadLynx.desktop /app/share/applications/io.github.regestea.ReadLynx.desktop
+      - install -Dm644 ../io.github.regestea.ReadLynx.metainfo.xml /app/share/metainfo/io.github.regestea.ReadLynx.metainfo.xml
+      # App icons (all hicolor sizes shipped in the source tree).
+      - |
+        for size in 16 24 32 48 64 96 128 192 256 384 512; do
+          install -Dm644 "src/assets/icon/icons/${size}x${size}.png" \
+            "/app/share/icons/hicolor/${size}x${size}/apps/io.github.regestea.ReadLynx.png"
+        done
+      # Per-file-type icons for file managers.
+      - |
+        for name in application-pdf application-epub+zip text-markdown; do
+          for size in 128 256 512; do
+            install -Dm644 "src/assets/icon/mime/${name}.${size}.png" \
+              "/app/share/icons/hicolor/${size}x${size}/mimetypes/${name}.png"
+          done
+        done
+    sources:
+      - type: archive
+        url: https://github.com/Regestea/readlynx/archive/refs/tags/v0.1.16.tar.gz
+        sha256: 722a537faf12b16dac51076ce5c83791d3668ff2f27d447867acefec8886e742
+        dest: src
+      - type: file
+        path: readlynx.sh
+      - type: file
+        path: io.github.regestea.ReadLynx.desktop
+      - type: file
+        path: io.github.regestea.ReadLynx.metainfo.xml
+      - generated-sources.json
