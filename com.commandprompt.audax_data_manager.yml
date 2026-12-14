@@ -1,12 +1,10 @@
 id: com.commandprompt.audax_data_manager
 runtime: org.freedesktop.Platform
-runtime-version: '25.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.node22
 command: audaxdm-app
-rename-desktop-file: audaxdm-app.desktop
-rename-icon: audaxdm-app
 
 finish-args:
   - --share=network
@@ -157,8 +155,7 @@ modules:
     build-options:
       append-path: /app/lib/postgresql/18/bin
     build-commands:
-      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
-        --prefix=${FLATPAK_DEST} psycopg2 pgspecial click --no-build-isolation
+      - pip3 install --no-index --find-links="file://${PWD}" --prefix=${FLATPAK_DEST} psycopg2 pgspecial click --no-build-isolation
     sources:
       - type: file
         url: https://files.pythonhosted.org/packages/c7/bc/f66df707ed1aec949fbf24e4460e4f4277a7ba23cdadb3965bb1f634ddb9/psycopg2-2.9.12.tar.gz
@@ -173,10 +170,8 @@ modules:
   - name: nwjs
     buildsystem: simple
     build-commands:
-      - install -d ${FLATPAK_DEST}/audaxdm
       - cp -a ./. ${FLATPAK_DEST}/audaxdm/
       - mv ${FLATPAK_DEST}/audaxdm/nw ${FLATPAK_DEST}/audaxdm/audaxdm-app
-      - chmod 755 ${FLATPAK_DEST}/audaxdm
       - install -Dm644 credits.html ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/nwjs/credits.html
     sources:
       - type: archive
@@ -186,73 +181,47 @@ modules:
   - name: audaxdm
     buildsystem: simple
     build-options:
+      prepend-path: /run/build/audaxdm/flatpak-node/stub-bin
       append-path: /usr/lib/sdk/node22/bin
       env:
-        AUDAXDM_VERSION: 1.6.1
         npm_config_cache: /run/build/audaxdm/flatpak-node/npm-cache
-        npm_config_offline: 'true'
-        # The git dependencies already contain their built files. Skip npm's git
-        # dependency preparation, because it installs their dev dependencies.
         _PACOTE_NO_PREPARE_: |-
           git+ssh://git@github.com/onekiloparsec/vue-power-tree.git#9892260e386bc5963fa95dea9fc2912ca82a2928
           git+ssh://git@github.com/commandprompt/antlr4ts-sql.git#7ecdc2705aac22f27cbf030ce4cc7306b8f09864
           git+ssh://git@github.com/commandprompt/pev2.git#4e6fa30cad192bc76b1419d7bcb34e94b85e3190
           git+ssh://git@github.com/commandprompt/sql-autocomplete.git#f3e7cb16eae407d682313465f2a39ee3c12498d9
     build-commands:
-      - |
-        set -eu
+      # Build the frontend
+      - cd pgmanage/app/static/pgmanage_frontend/ && npm ci --offline && npm run build
+      # Server files
+      - install -d ${FLATPAK_DEST}/audaxdm/server
+      - cd pgmanage && cp -r pgmanage-server.py config.py pgmanage/ app/ ${FLATPAK_DEST}/audaxdm/server/
+      # NW.js shell files.
+      - install -Dm644 -t ${FLATPAK_DEST}/audaxdm deploy/app/index.html deploy/app/package.json deploy/app/audaxdm_icon.png
 
-        # Build the frontend from the offline npm cache. pev2 runs "husky" (git
-        # hooks) as its prepare script; a stub stands in for it.
-        (cd pgmanage/app/static/pgmanage_frontend \
-          && PATH="/run/build/audaxdm/flatpak-node/stub-bin:$PATH" npm ci --no-audit --no-fund \
-          && npm run build)
-        find pgmanage/app/static/dist -type f \( -name '*.map' -o -name '*.scss' \) -delete
+      # Launchers.
+      - install -Dm755 audaxdm-app.sh ${FLATPAK_DEST}/bin/audaxdm-app
+      - install -Dm755 audaxdm-server.sh ${FLATPAK_DEST}/audaxdm/audaxdm-server/audaxdm-server
 
-        # Server files, without the frontend sources and tests.
-        install -d ${FLATPAK_DEST}/audaxdm/server
-        tar -C pgmanage -cf - \
-          --exclude=app/static/pgmanage_frontend \
-          --exclude=app/tests \
-          --exclude=app/tests.old \
-          --exclude=__pycache__ \
-          pgmanage-server.py config.py pgmanage app \
-          | tar -C ${FLATPAK_DEST}/audaxdm/server -xf -
+      # Desktop file, icon and metainfo, named after the app ID.
+      - install -Dm644 deploy/linux/pkgbuild/audaxdm-app.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - desktop-file-edit --set-icon=${FLATPAK_ID} ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 artwork/audax/audax-icon-final.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - install -Dm644 -t ${FLATPAK_DEST}/share/metainfo deploy/linux/flatpak/${FLATPAK_ID}.metainfo.xml
 
-        # Version strings.
-        settings=${FLATPAK_DEST}/audaxdm/server/pgmanage/custom_settings.py
-        sed -i "s/^PGMANAGE_VERSION = 'Dev'$/PGMANAGE_VERSION = 'Audax Data Manager ${AUDAXDM_VERSION}'/" "$settings"
-        sed -i "s/^PGMANAGE_SHORT_VERSION = 'dev'$/PGMANAGE_SHORT_VERSION = '${AUDAXDM_VERSION}'/" "$settings"
-        grep -q "^PGMANAGE_SHORT_VERSION = '${AUDAXDM_VERSION}'$" "$settings"
-        grep -q "^PGMANAGE_VERSION = 'Audax Data Manager ${AUDAXDM_VERSION}'$" "$settings"
-
-        # NW.js shell files.
-        install -Dm644 -t ${FLATPAK_DEST}/audaxdm deploy/app/index.html deploy/app/package.json deploy/app/audaxdm_icon.png
-        sed -i "s/version_placeholder/v${AUDAXDM_VERSION}/" ${FLATPAK_DEST}/audaxdm/index.html
-
-        # Launchers. Both use exec, so the server watchdog sees NW.js as its grandparent.
-        install -Dm755 audaxdm-app.sh ${FLATPAK_DEST}/bin/audaxdm-app
-        install -Dm755 audaxdm-server.sh ${FLATPAK_DEST}/audaxdm/audaxdm-server/audaxdm-server
-
-        # Desktop file, metainfo and icon.
-        install -Dm644 deploy/linux/pkgbuild/audaxdm-app.desktop ${FLATPAK_DEST}/share/applications/audaxdm-app.desktop
-        install -Dm644 deploy/linux/flatpak/com.commandprompt.audax_data_manager.metainfo.xml \
-          ${FLATPAK_DEST}/share/metainfo/com.commandprompt.audax_data_manager.metainfo.xml
-        install -Dm644 artwork/audax/audax-icon-final.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/audaxdm-app.svg
-
-        # Licences of the bundled fonts.
-        for font in Roboto RobotoMono; do
-          install -Dm644 pgmanage/app/static/pgmanage_frontend/src/assets/fonts/${font}/LICENSE.txt \
-            ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/fonts/${font}/LICENSE.txt
-        done
-
-        # Byte-compile now: /app is read-only at runtime. Hash-based .pyc files stay
-        # valid, because Flatpak stores files with mtime 0.
-        python3 -m compileall -q --invalidation-mode checked-hash ${FLATPAK_DEST}/audaxdm/server
+      # Licences of the fonts bundled in the frontend.
+      - install -Dm644 -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/fonts/Roboto pgmanage/app/static/pgmanage_frontend/src/assets/fonts/Roboto/LICENSE.txt
+      - install -Dm644 -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/fonts/RobotoMono pgmanage/app/static/pgmanage_frontend/src/assets/fonts/RobotoMono/LICENSE.txt
+    cleanup:
+      - /audaxdm/server/app/static/pgmanage_frontend
+      - /audaxdm/server/app/tests
+      - /audaxdm/server/app/tests.old
     sources:
       - type: git
         url: https://github.com/commandprompt/Audax-Data-Manager.git
         commit: 7940c1ed05f519e24e8f642ebbd605b3ede5126a
+      - type: patch
+        path: version.patch
 
       # Generated by flatpak-node-generator from package-lock.json.
       - npm-sources.json

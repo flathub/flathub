@@ -14,7 +14,7 @@ python3 -m venv "$TMP_DIR/venv"
 
 # Keep --runtime the same as runtime-version in the manifest.
 "$TMP_DIR/venv/bin/python" "$TMP_DIR/flatpak-pip-generator.py" \
-        --runtime=org.freedesktop.Sdk//25.08 \
+        --runtime=org.freedesktop.Sdk//26.08 \
         --requirements-file="$REQUIREMENTS" \
         --ignore-pkg=psycopg2,pgspecial \
         --prefer-wheels=cryptography,bcrypt,pymssql \
