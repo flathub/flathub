@@ -1,0 +1,109 @@
+# Flatpak manifest for the Byte Swarm desktop app (offline Electron build).
+#
+# Build and run from a checkout:
+#   flatpak-builder --user --install --install-deps-from=flathub --force-clean \
+#     build-dir packaging/flatpak/io.github.TheAssFoundation.Byteswarm.yml
+#   flatpak run io.github.TheAssFoundation.Byteswarm
+#
+# The copy submitted to Flathub builds from a release tag instead of the checkout.
+# scripts/flathub-manifest.sh writes it (it swaps the block between the BEGIN/END
+# game-source markers for the tag's archive and its checksum).
+id: io.github.TheAssFoundation.Byteswarm
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '25.08'
+command: byteswarm
+separate-locales: false
+
+finish-args:
+  # Display: native Wayland, X11 only where there is no Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # WebGL2 rendering.
+  - --device=dri
+  # Gamepads.
+  - --device=input
+  # Music and sound effects.
+  - --socket=pulseaudio
+  # Keeps the screen awake while the game window has focus (gamepad play sends no key
+  # presses, so the screensaver would otherwise start mid-run).
+  - --talk-name=org.freedesktop.ScreenSaver
+  # No --share=network: the app is offline by design. Web links (credits, licenses,
+  # the forum) open in the system browser through the OpenURI portal.
+
+modules:
+  - name: byteswarm
+    buildsystem: simple
+    sources:
+      # Electron runtime, the official release build (checksums from Electron's
+      # SHASUMS256.txt, also shipped as checksums.json in the electron npm package).
+      - type: archive
+        only-arches: [x86_64]
+        url: https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-linux-x64.zip
+        sha256: 12d485d751fd7b301898d7186704f8826e639d9d246be12edc7f3bb0090e768d
+        dest: electron
+      - type: archive
+        only-arches: [aarch64]
+        url: https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-linux-arm64.zip
+        sha256: 34f0aa414768e9703a00dc64fcd9e318ed4a65fa182e4ccac5e6b2e86c1121a8
+        dest: electron
+
+      - type: archive
+        url: https://github.com/TheAssFoundation/BYTESWARM/archive/refs/tags/v0.9.292-1.tar.gz
+        sha256: bab53c46e255733fff32cba3578d5b4d8e14324e452f595de1724ab1871c4659
+        dest: game-src
+
+    build-commands:
+      # Electron goes to /app/electron. zypak replaces the setuid sandbox helper, and
+      # Electron's demo app is not needed because the game lives in resources/app.
+      - rm -f electron/chrome-sandbox electron/resources/default_app.asar
+      - cp -a electron /app/electron
+
+      # Desktop shell. desktopName must be the app id, so that Wayland matches the window
+      # to the desktop entry (and shows the right icon and name).
+      - install -Dm644 -t /app/electron/resources/app game-src/electron/main.js game-src/electron/icon.png
+      - >-
+        sed -E 's/"desktopName": *"[^"]*"/"desktopName": "io.github.TheAssFoundation.Byteswarm.desktop"/'
+        game-src/electron/package.json > /app/electron/resources/app/package.json
+      - >-
+        grep -q '"desktopName": "io.github.TheAssFoundation.Byteswarm.desktop"'
+        /app/electron/resources/app/package.json
+
+      # Game files: the same set as the AUR package (everything except git metadata,
+      # packaging, scripts and the Windows launcher).
+      - mkdir -p /app/electron/resources/app/game
+      - >-
+        find game-src -mindepth 1 -maxdepth 1 ! -name '.git*' ! -name electron ! -name packaging
+        ! -name scripts ! -name '*.bat' ! -name '*.ps1'
+        -exec cp -r -t /app/electron/resources/app/game {} +
+      - test -f /app/electron/resources/app/game/BYTESWARM.html
+
+      # Launcher, desktop entry, icons, AppStream metadata.
+      - install -Dm755 game-src/packaging/flatpak/byteswarm.sh /app/bin/byteswarm
+      - >-
+        install -Dm644 -t /app/share/applications
+        game-src/packaging/flatpak/io.github.TheAssFoundation.Byteswarm.desktop
+      - >-
+        install -Dm644 -t /app/share/metainfo
+        game-src/packaging/flatpak/io.github.TheAssFoundation.Byteswarm.metainfo.xml
+      - >-
+        install -Dm644 game-src/icon.svg
+        /app/share/icons/hicolor/scalable/apps/io.github.TheAssFoundation.Byteswarm.svg
+      - >-
+        install -Dm644 game-src/electron/icon.png
+        /app/share/icons/hicolor/256x256/apps/io.github.TheAssFoundation.Byteswarm.png
+
+      # Licenses and third-party notices (game, art, sound, font, Electron/Chromium).
+      - mkdir -p /app/share/licenses/io.github.TheAssFoundation.Byteswarm/electron
+      - >-
+        cp -r game-src/LICENSE game-src/ATTRIBUTION.md game-src/attribution
+        /app/share/licenses/io.github.TheAssFoundation.Byteswarm/
+      - >-
+        cp game-src/assets/glitch-goblin/License.txt
+        /app/share/licenses/io.github.TheAssFoundation.Byteswarm/OFL-Glitch-Goblin.txt
+      - >-
+        cp electron/LICENSE electron/LICENSES.chromium.html
+        /app/share/licenses/io.github.TheAssFoundation.Byteswarm/electron/
