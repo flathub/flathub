@@ -1,0 +1,131 @@
+--- a/apps/desktop/scripts/prepare-dsh.ts
++++ b/apps/desktop/scripts/prepare-dsh.ts
+@@ -131,9 +131,9 @@ async function main(): Promise<void> {
+       copyFileSync(join(PACKAGE_SET_ROOT, DESKTOP_PACKAGE_SET_FILE), join(BUILD_ROOT, DESKTOP_PACKAGE_SET_FILE))
+       cpSync(join(PACKAGE_SET_ROOT, DESKTOP_PACKAGES_DIR), join(BUILD_ROOT, DESKTOP_PACKAGES_DIR), { recursive: true })
+       createRuntimeProjectMetadata(BUILD_ROOT, release)
++      copyFileSync(resolve(APP_ROOT, '../..', 'runtime-pnpm-lock.yaml'), join(BUILD_ROOT, 'pnpm-lock.yaml'))
+       return prepareRuntimePatches(BUILD_ROOT, resolve(APP_ROOT, '..', '..'))
+     })
+-    await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:lockfile', () => runPnpm(['install', '--lockfile-only']))
+     verifyRuntimePatches(BUILD_ROOT, patches)
+     const lockfile = readFileSync(join(BUILD_ROOT, 'pnpm-lock.yaml'), 'utf8')
+     console.log(`desktop runtime: lockfile sha256 ${createHash('sha256').update(lockfile).digest('hex')}`)
+@@ -141,7 +141,7 @@ async function main(): Promise<void> {
+       lockfile,
+       readDesktopCorePackageSet(BUILD_ROOT, release.version),
+     )
+-    await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:install', () => runPnpm(['install', '--prod', '--frozen-lockfile', '--trust-lockfile']))
++    await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:install', () => runPnpm(['install', '--prod', '--frozen-lockfile', '--trust-lockfile', '--offline']))
+     const packageSet = readDesktopCorePackageSet(BUILD_ROOT, release.version)
+     const targetName = resolveDesktopBuildTarget()
+     const target = desktopTargetPlatform(targetName)
+
+--- a/apps/desktop/scripts/prepare-runtime.ts
++++ b/apps/desktop/scripts/prepare-runtime.ts
+@@ -24,7 +24,7 @@ async function prepareElectron({ platform, arch }: DesktopTarget): Promise<strin
+   const require = createRequire(import.meta.url)
+   const { version } = require('electron/package.json') as { version: string }
+   const archive = await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'download:electron',
+-    () => downloadArtifact({ version, platform, arch, artifactName: 'electron', cacheRoot: BUILD_PATHS.downloads }))
++    () => downloadArtifact({ version, platform, arch, artifactName: 'electron', cacheRoot: BUILD_PATHS.downloads, checksums: require('electron/checksums.json') }))
+   rmSync(BUILD_PATHS.electron, { recursive: true, force: true })
+   await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'extract:electron', () => extractZip(archive, { dir: BUILD_PATHS.electron }))
+   const executable = preparedElectronExecutable(BUILD_PATHS.electron, platform)
+
+--- a/packages/skill/tool-workspace-dependencies/src/index.ts
++++ b/packages/skill/tool-workspace-dependencies/src/index.ts
+@@ -213,10 +213,10 @@ export function workspaceDependencyPaths(root: string, manifest: PrimaryRuntimeM
+   }
+   const pnpm = manifest.pnpm === undefined ? {} : { pnpm: join(dependencies, 'pnpm', 'bin', 'pnpm.mjs') }
+   return {
+-    python: join(dependencies, 'python', ...(windows ? ['python.exe'] : ['bin', 'python3'])),
++    python: '/usr/bin/python3.14',
+     ...node,
+     ...pnpm,
+-    pythonPackages: join(dependencies, 'python', ...(windows ? ['Lib'] : ['lib', `python${manifest.python.split('.').slice(0, 2).join('.')}`]), 'site-packages'),
++    pythonPackages: '/app/lib/python3.14/site-packages',
+     pythonDistributions: manifest.pythonPackages,
+   }
+ }
+
+--- a/scripts/primary-runtime/prepare.ts
++++ b/scripts/primary-runtime/prepare.ts
+@@ -2,7 +2,7 @@
+ 
+ import { execFileSync } from 'node:child_process'
+ import { createHash, randomUUID } from 'node:crypto'
+-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
++import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+ import { cp } from 'node:fs/promises'
+ import { createRequire } from 'node:module'
+ import { tmpdir } from 'node:os'
+@@ -13,7 +13,6 @@ import { x as extractTar } from 'tar'
+ import { copyPrimaryRuntime, parsePrimaryRuntime, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '@deepseek-ai/dsh-tool-workspace-dependencies'
+ import { acceptsNpmPlatform } from '../npm-platform.ts'
+ import lock from './lock.json' with { type: 'json' }
+-import { prunePrimaryRuntimePythonTests } from './prune-python-tests.ts'
+ 
+ /**
+  * Download or reuse an archive only when its bytes match the release lock.
+@@ -106,12 +105,6 @@ export async function downloadNodeRuntime(target: PrimaryRuntimeTarget, destinat
+   }
+ }
+ 
+-async function pythonArchive(target: keyof typeof lock.targets, cache: string): Promise<string> {
+-  const artifact = lock.targets[target]
+-  const filename = `cpython-${lock.pythonVersion}+${lock.pythonRelease}-${artifact.pythonTarget}-install_only_stripped.tar.gz`
+-  return downloadPrimaryRuntimeAsset(`https://github.com/astral-sh/python-build-standalone/releases/download/${lock.pythonRelease}/${encodeURIComponent(filename)}`, artifact.pythonSha256, cache)
+-}
+-
+ /**
+  * Identify the inputs that assemble one target's payload, excluding unrelated target locks.
+  * @param target - Runtime target whose archives are installed.
+@@ -224,21 +217,18 @@ export async function preparePrimaryRuntime(options: PreparePrimaryRuntimeOption
+       }
+       prunePnpmForeignNativePackages(join(dependencies, 'pnpm'), platform, arch)
+     }
+-    await extractTar({ file: await pythonArchive(target, paths.downloads), cwd: dependencies })
++    const pythonExecutable = '/usr/bin/python3.14'
++    const pythonVersion = execFileSync(pythonExecutable, ['--version'], { encoding: 'utf8' }).trim().replace(/^Python\s+/u, '')
++    const pythonPackages = JSON.parse(execFileSync(pythonExecutable, ['-c', 'import importlib.metadata as m, json; print(json.dumps({d.metadata["Name"]: d.version for d in m.distributions(path=["/app/lib/python3.14/site-packages"]) if d.metadata["Name"]}))'], { encoding: 'utf8' })) as Record<string, string>
+     const manifest: PrimaryRuntimeManifest = {
+       desktopVersion: options.version,
+       platform,
+       arch,
+       payloadDigest: primaryRuntimePayloadDigest(target, lock, pnpmVersion),
+-      python: lock.pythonVersion,
++      python: pythonVersion,
+       ...(pnpmVersion === undefined ? {} : { node: lock.nodeVersion, pnpm: pnpmVersion }),
+-      pythonPackages: lock.pythonPackages,
++      pythonPackages,
+     }
+-    const entries = workspaceDependencyPaths(output, manifest)
+-    for (const wheel of [...lock.targets[target].wheels, ...lock.wheels]) {
+-      await unpackPrimaryRuntimeWheel(await downloadPrimaryRuntimeAsset(wheel.url, wheel.sha256, paths.downloads), entries.pythonPackages)
+-    }
+-    prunePrimaryRuntimePythonTests(entries.pythonPackages)
+     writeFileSync(join(output, 'runtime.json'), `${JSON.stringify(manifest, undefined, 2)}\n`)
+     const destination = join(paths.runtime, 'primary-runtime')
+     rmSync(destination, { recursive: true, force: true })
+@@ -260,20 +250,8 @@ export function smokePrimaryRuntime(root: string, environment: NodeJS.ProcessEnv
+   if (manifest.platform !== process.platform || manifest.arch !== process.arch) return
+   if (Object.keys(manifest.pythonPackages).length === 0) throw new Error('primary runtime: missing Python distribution versions; prepare the payload before running its smoke checks.')
+   const entries = workspaceDependencyPaths(root, manifest)
+-  if (manifest.platform !== 'win32') {
+-    const interpreter = `python${manifest.python.split('.').slice(0, 2).join('.')}`
+-    for (const name of ['python', 'python3']) {
+-      const path = join(dirname(entries.python), name)
+-      if (!lstatSync(path).isSymbolicLink() || readlinkSync(path) !== interpreter) {
+-        throw new Error(`primary runtime: Python commands must be relative aliases of ${interpreter}`)
+-      }
+-    }
+-    if (!lstatSync(join(dirname(entries.python), interpreter)).isFile()) throw new Error('primary runtime: versioned Python must be a regular file')
+-  }
+   const options = { stdio: 'inherit', timeout: 120_000, env: environment } as const
+   execFileSync(entries.python, ['-I', '-B', '-c', 'import decimal, xml.parsers.expat, lzma, uuid, numpy, pandas; assert numpy.arange(4).sum() == 6; assert pandas.DataFrame({"n": [1, 2]}).n.sum() == 3'], options)
+-  execFileSync(entries.python, ['-I', '-B', join(import.meta.dirname, 'smoke.py'), JSON.stringify(manifest.pythonPackages),
+-    manifest.python], options)
+   execFileSync(entries.python, ['-I', '-B', '-m', 'pip', 'check'], options)
+   if (entries.node !== undefined) execFileSync(entries.node, ['-e', `if (process.versions.node !== ${JSON.stringify(manifest.node)}) process.exit(1)`], options)
+   if (entries.pnpm !== undefined && entries.node !== undefined) execFileSync(entries.node, [entries.pnpm, '--version'], options)
