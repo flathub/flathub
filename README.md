@@ -2,25 +2,6 @@
 
 This folder contains a Flatpak template for the https://codeberg.org/marin-m/hammerfest-loader GUI
 
-## Local build instructions
-
-## Build instructions
-
-Build dependencies:
-
-```
-sudo apt install flatpak-builder flatpak build-essential \
-    gir1.2-adw-1 gir1.2-gtk-4.0 python3-dev python3-pip \
-    blueprint-compiler appstream git
-sudo snap install --classic astral-uv
-```
-
-Then, run:
-
-```
-./build.sh
-```
-
 ## Utilities
 
 These command will generate a `python3-modules.yaml` file that can serve as a template for specifying the dependencies into `re.fossplant.hammerfest.yaml`:
