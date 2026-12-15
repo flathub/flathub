@@ -15,7 +15,6 @@ cd "$(dirname "$0")/../.."
 
 # Install the required Flatpak runtime and SDK
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install flathub --user rs.ruffle.Ruffle -y
 flatpak install flathub --user org.gnome.Sdk//51 -y
 flatpak install flathub --user org.gnome.Platform//51 -y
 flatpak install flathub --user org.freedesktop.Sdk.Extension.rust-stable//26.08 -y
