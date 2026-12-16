@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+set -eu
+
+# Flatpak extra-data 安装期钩子（工作目录为 /app/extra）
+# 通过两段 bsdtar 管道原地解包 .deb 的 data.tar*（兼容 .xz / .zst / .gz）
+bsdtar --to-stdout -xf firefly.deb 'data.tar*' | bsdtar -xf -
+
+# 定位 MakerDeb 解包出的 Electron 主可执行文件并建立稳定入口软链
+APP_BIN=""
+for candidate in \
+  "usr/lib/firefly-ai-folder-v4/firefly-ai-folder_v4" \
+  "usr/lib/firefly-ai-folder_v4/firefly-ai-folder_v4" \
+  "usr/lib/firefly-ai-folder/firefly-ai-folder"; do
+  if [ -x "$candidate" ]; then
+    APP_BIN="$candidate"
+    break
+  fi
+done
+
+if [ -z "$APP_BIN" ]; then
+  echo "ERROR: Firefly AI Folder executable not found after extracting firefly.deb" >&2
+  exit 1
+fi
+
+ln -sf "$APP_BIN" firefly-ai-folder-bin
+
+# 清理原安装包与冗余 chrome-sandbox（Flatpak 下由 zypak 接管沙箱）
+rm -f firefly.deb
+find usr -maxdepth 4 -type f -name 'chrome-sandbox' -delete
