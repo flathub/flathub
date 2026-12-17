@@ -1,0 +1,82 @@
+# Flathub manifest: builds Lyceum from source, offline.
+#  - generated-sources.json lists every npm package (root and vendor/pdfjs-*), the Electron zip and the
+#    Electron headers; regenerate it whenever package-lock.json changes:
+#      flatpak-node-generator npm package-lock.json -r --electron-node-headers \
+#        --node-sdk-extension node22 -o packaging/flatpak/generated-sources.json
+#  - The lyceum source (tag + commit) is bumped on every release.
+id: io.github.Higino_Neto.Lyceum
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+command: lyceum
+separate-locales: false
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  # Ebook libraries live in arbitrary folders the user picks
+  - --filesystem=home
+  # Kindle/Kobo over USB mass storage
+  - --filesystem=/run/media
+  - --filesystem=/media
+  # Newer Kindles over MTP, mounted through gvfs with `gio`
+  - --filesystem=xdg-run/gvfs
+  - --filesystem=xdg-run/gvfsd
+  - --talk-name=org.gtk.vfs.*
+  # Electron safeStorage keeps the sync session in the system keyring
+  - --talk-name=org.freedesktop.secrets
+  - --env=ELECTRON_TRASH=gio
+
+modules:
+  - name: lyceum
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node22/bin
+      env:
+        XDG_CACHE_HOME: /run/build/lyceum/flatpak-node/cache
+        npm_config_cache: /run/build/lyceum/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+        npm_config_audit: 'false'
+        npm_config_fund: 'false'
+        # Public project settings (the same values ship in every Lyceum build).
+        VITE_SUPABASE_URL: 'https://szjunmocyxycmuirvzta.supabase.co'
+        VITE_SUPABASE_ANON_KEY: 'sb_publishable_7s0zIWMb7kE5bsE716PfNQ_U34AUewM'
+    sources:
+      - type: git
+        url: https://github.com/Higino-Neto/Lyceum.git
+        tag: v1.25.0
+        commit: 25cd2884adcea284f428d2e10c40c46ce2c5afd5
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+      - generated-sources.json
+    build-commands:
+      - npm ci --offline
+      - npm run build
+      # better-sqlite3 is the only module compiled against Electron (sharp and
+      # @napi-rs/canvas use N-API builds from npm). Build it here with the
+      # offline Electron headers; electron-builder's own rebuild would fetch them.
+      - |
+        electron_version=$(node -p 'require("electron/package.json").version')
+        # Electron 45 no longer unpacks itself on install; unpack the zip from
+        # the offline cache ($XDG_CACHE_HOME/electron) into node_modules/electron/dist.
+        node node_modules/electron/install.js
+        npm rebuild better-sqlite3 --build-from-source --runtime=electron \
+          --target="$electron_version" --nodedir="$XDG_CACHE_HOME/node-gyp/$electron_version"
+        npx electron-builder --linux dir --publish never -c.npmRebuild=false \
+          -c.electronDist=node_modules/electron/dist -c.electronVersion="$electron_version"
+      - cp -a release/*/linux-unpacked /app/lyceum
+      # zypak provides the sandbox inside Flatpak; the SUID helper is unused.
+      - rm -f /app/lyceum/chrome-sandbox
+      - install -Dm755 packaging/flatpak/lyceum.sh /app/bin/lyceum
+      - install -Dm644 packaging/linux/io.github.Higino_Neto.Lyceum.desktop -t /app/share/applications
+      - install -Dm644 packaging/linux/io.github.Higino_Neto.Lyceum.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 resources/icons/icon_512.png /app/share/icons/hicolor/512x512/apps/io.github.Higino_Neto.Lyceum.png
