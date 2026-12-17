@@ -1,0 +1,62 @@
+id: com.orbiscreen.host
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+command: orbiscreen-gui
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+finish-args:
+  - --share=network
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=all
+  - --filesystem=xdg-config/autostart:create
+  - --filesystem=xdg-run/pipewire-0
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=com.orbiscreen.Daemon
+  - --talk-name=com.orbiscreen.Daemon
+  - --env=ORBISCREEN_CLIENT_DIR=/app/share/orbiscreen/client
+modules:
+  - name: orbiscreen
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/orbiscreen/cargo
+    build-commands:
+      - |
+        mkdir -p .cargo
+        cat > .cargo/config.toml <<'EOF'
+        [source.crates-io]
+        replace-with = "vendored-sources"
+
+        [source.vendored-sources]
+        directory = "/run/build/orbiscreen/cargo/vendor"
+        EOF
+      - cargo build --release --workspace --locked --offline
+      - cmake -S gui -B build-gui -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app
+      - cmake --build build-gui -j "$FLATPAK_BUILDER_N_JOBS"
+      - install -Dm755 target/release/orbiscreen /app/bin/orbiscreen
+      - install -Dm755 build-gui/orbiscreen-gui /app/bin/orbiscreen-gui
+      - |
+        install -d /app/share/orbiscreen/client/fonts
+        for f in index.html style.css app.js protocol.js annexb.js stats.js favicon.svg favicon.png apple-touch-icon.png; do
+          install -m644 "clients/web/$f" "/app/share/orbiscreen/client/$f"
+        done
+        install -m644 clients/web/fonts/*.ttf /app/share/orbiscreen/client/fonts/
+      - install -Dm644 packaging/flatpak/com.orbiscreen.host.desktop /app/share/applications/com.orbiscreen.host.desktop
+      - install -Dm644 packaging/flatpak/com.orbiscreen.host.metainfo.xml /app/share/metainfo/com.orbiscreen.host.metainfo.xml
+      - install -Dm644 data/orbiscreen.svg /app/share/icons/hicolor/scalable/apps/com.orbiscreen.host.svg
+      - |
+        for size in 16 22 24 32 48 64 128 256 512; do
+          install -Dm644 "gui/icons/${size}x${size}.png" "/app/share/icons/hicolor/${size}x${size}/apps/com.orbiscreen.host.png"
+        done
+      - install -Dm644 data/99-orbiscreen-usb.rules /app/share/orbiscreen/99-orbiscreen-usb.rules
+    sources:
+      - type: git
+        url: https://github.com/shadow-x78/orbiscreen.git
+        tag: v0.53.3
+        commit: da947bafd284c058b970526572e958471a340510
+      - cargo-sources.json
