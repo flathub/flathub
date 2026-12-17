@@ -1,0 +1,93 @@
+id: com.deepseek.harness
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+  - org.freedesktop.Sdk.Extension.rust-stable
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+command: run.sh
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --share=network
+
+modules:
+  - name: git
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+    cleanup:
+      - /share
+    make-args:
+      - NO_PERL=1
+      - NO_TCLTK=1
+    make-install-args:
+      - INSTALL_SYMLINKS=1
+      - NO_PERL=1
+      - NO_TCLTK=1
+    sources:
+      - type: archive
+        url: https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.gz
+        sha256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
+        x-checker-data:
+          type: anitya
+          project-id: 5350
+          url-template: https://www.kernel.org/pub/software/scm/git/git-$version.tar.gz
+
+  - python3-modules.json
+
+  - name: deepseek-harness
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node24/bin:/run/build/deepseek-harness/pnpm/bin
+    build-commands:
+      - ln -s pnpm.mjs pnpm/bin/pnpm
+      - pnpm install --offline --trust-lockfile
+      - cp -a flatpak-node/cache/electron/* apps/desktop/.desktop-build/downloads
+      - ln -s ../../../flatpak-node/pnpm-store apps/desktop/.desktop-build/pnpm-store
+      - pnpm --filter @deepseek-ai/dsh-desktop run package:dir -- --unsigned
+      - mv apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts/linux-unpacked /app/main
+      - install -Dm644 -t /app/share/applications ${FLATPAK_ID}.desktop
+      - install -Dm644 -t /app/share/metainfo ${FLATPAK_ID}.metainfo.xml
+      - install -Dm644  apps/desktop/resources/icon-macos.svg /app/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - install -Dm755 -t /app/bin run.sh
+    sources:
+      - type: git
+        url: https://github.com/deepseek-ai/deepseek-harness.git
+        tag: dsh-v0.3.0-rc.4
+        commit: 22a53e17f6b4c38096bfa655da76c46f2f9887b3
+        x-checker-data:
+          type: github
+          repo: deepseek-ai/deepseek-harness
+      - type: archive
+        url: https://registry.npmjs.org/pnpm/-/pnpm-11.28.5.tgz
+        sha256: 1ef4e447a68713656064f3f174c0f44719960a043a3fe2299169d08cf1dbf8ee
+        dest: pnpm
+      - generated-sources.json
+      - type: file
+        only-arches: [x86_64]
+        url: https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.gz
+        sha256: 061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
+        dest: apps/desktop/.desktop-build/downloads
+        dest-filename: 061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
+      - type: file
+        only-arches: [x86_64]
+        url: https://registry.npmjs.org/@janhapke/sharp-electron/-/sharp-electron-0.35.4-electron.1.tgz
+        sha512: 6bc1b54f60acf92343f017bad6026ca473685175d542e8db7e71ebd7e6ba231b0f80335221de7c2e388bf8730f834a42c72318eda0bc53f20d456469ec6ed15d
+        dest: apps/desktop/.desktop-build/downloads
+        dest-filename: 6bc1b54f60acf92343f017bad6026ca473685175d542e8db7e71ebd7e6ba231b0f80335221de7c2e388bf8730f834a42c72318eda0bc53f20d456469ec6ed15d
+      - type: file
+        path: runtime-pnpm-lock.yaml
+      - type: file
+        path: com.deepseek.harness.desktop
+      - type: file
+        path: com.deepseek.harness.metainfo.xml
+      - type: file
+        path: run.sh
+      - type: patch
+        path: offline-build.patch
