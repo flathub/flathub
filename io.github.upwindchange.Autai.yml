@@ -1,0 +1,138 @@
+# Flatpak manifest for Autai (io.github.upwindchange.Autai) — source build.
+#
+# Builds the app straight from the pinned source tree: `electron-vite build`
+# bundles main + renderer, `electron-builder --dir` packages the unpacked
+# Electron app. All npm dependencies install offline from a pnpm store that
+# the generated sources populate, and the Electron runtime is a pinned dist
+# zip per arch — so the build itself needs no network at all.
+#
+# Requirements (Linux):
+#   flatpak install flathub org.freedesktop.Platform//25.08 \
+#     org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.node24//25.08 \
+#     org.electronjs.Electron2.BaseApp//25.08
+#
+# Build & test:
+#   flatpak-builder --user --install --force-clean _flatpak \
+#     flatpak/io.github.upwindchange.Autai.yml
+#   (add --disable-rofiles-fuse where FUSE mounts are unavailable, e.g.
+#    containers without /dev/fuse)
+#   flatpak run io.github.upwindchange.Autai
+#   flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest \
+#     flatpak/io.github.upwindchange.Autai.yml
+#   flatpak run --command=appstreamcli org.flatpak.Builder validate \
+#     flatpak/io.github.upwindchange.Autai.metainfo.xml
+#
+# Release bump — keep these four in sync:
+#   1. the git `commit` pin below → the release commit (the tree must carry
+#      flatpak/: desktop file, metainfo, icons, LICENSE come from it);
+#   2. the two Electron zips → the `electron` version in package.json;
+#   3. the pnpm tarball → the pnpm major used at the repo root;
+#   4. re-run ./flatpak/generate-sources.sh after `pnpm install` at the repo
+#      root (refreshes pnpm-lock.yaml + generated-sources.json; the app repo
+#      keeps its lockfile out of git, so the pinned copy lives in flatpak/).
+#
+# To build the working tree instead of the pinned commit (dev loop), replace
+# the git source with:
+#   - type: dir
+#     path: ..
+id: io.github.upwindchange.Autai
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+base: org.electronjs.Electron2.BaseApp
+base-version: '25.08'
+command: autai
+finish-args:
+  - --share=ipc
+  - --share=network
+  # Native Wayland where the session has it, X11/XWayland otherwise. With
+  # only the x11 socket, Chromium's Wayland attempt dies on a Wayland desktop.
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Web content the browser agent opens can play media.
+  - --socket=pulseaudio
+  - --device=dri
+  - --env=ELECTRON_TRASH=gio
+  # Story Mode reads and writes book files anywhere under home (drag-and-drop
+  # a TXT, export chapters as files); the browser agent also saves downloads
+  # there. File pickers outside home go through the portal.
+  - --filesystem=home
+modules:
+  - name: autai
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node24/bin
+    sources:
+      # App source, pinned. The desktop file, AppStream metainfo and hicolor
+      # icons are taken from this tree below; flatpak-builder records its
+      # LICENSE under share/licenses/ automatically.
+      - type: git
+        url: https://github.com/upwindchange/Autai.git
+        commit: 667d0aa516d928d5fd5a2961974830c7dd79ce9d
+        # reference/ is doc-only; submodules are not built.
+        disable-submodules: true
+        x-checker-data:
+          type: git
+          tag-pattern: '^([\d.]+)$'
+      # Pinned dependency tree the offline install reproduces.
+      - type: file
+        path: pnpm-lock.yaml
+        dest-filename: pnpm-lock.yaml
+      # Every lockfile package as a tarball source + the script that packs
+      # them into a pnpm store (see generate-sources.sh).
+      - generated-sources.json
+      # pnpm itself (self-contained bundle). Store format v11 must match the
+      # --pnpm-store-version generate-sources.sh passes.
+      - type: archive
+        url: https://registry.npmjs.org/pnpm/-/pnpm-11.22.0.tgz
+        sha512: 1ff870c4c6133dfd88fb2afc46dd13d47f09c9794b438c6fdb47ca98caf3bc16381ee0be93a091b8e3824cf01f889f46d7d9e20910fb0be1ab0fb5baa80dd621
+        strip-components: 1
+        dest: flatpak-node/pnpm
+      # Electron dist, pinned to package.json's `electron` version. Unpacked
+      # to electron-dist/ and handed to electron-builder via electronDist —
+      # node_modules/electron's installer would otherwise download it.
+      - type: archive
+        url: https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-linux-x64.zip
+        sha256: 12d485d751fd7b301898d7186704f8826e639d9d246be12edc7f3bb0090e768d
+        strip-components: 0
+        dest: electron-dist
+        only-arches: [x86_64]
+      - type: archive
+        url: https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-linux-arm64.zip
+        sha256: 34f0aa414768e9703a00dc64fcd9e318ed4a65fa182e4ccac5e6b2e86c1121a8
+        strip-components: 0
+        dest: electron-dist
+        only-arches: [aarch64]
+      # Launcher: zypak makes Chromium's own sandbox work inside the flatpak
+      # sandbox (the bundled chrome-sandbox is not setuid here).
+      - type: script
+        dest-filename: autai
+        commands:
+          - exec zypak-wrapper /app/autai/autai "$@"
+    build-commands:
+      # Install the locked tree from the pre-populated store. Lifecycle
+      # scripts stay off: esbuild resolves its native binary from its optional
+      # dependency package at runtime, and electron's installer would try to
+      # download the dist instead of using the pinned zip above.
+      - node flatpak-node/pnpm/bin/pnpm.mjs install --frozen-lockfile --offline --ignore-scripts --trust-lockfile --store-dir "$PWD/flatpak-node/pnpm-store"
+      # Bundle main + renderer into out/; everything ships in the asar.
+      - node flatpak-node/pnpm/bin/pnpm.mjs run build:vite
+      # Package the unpacked Electron app with the pinned dist. electron-builder
+      # spawns `pnpm` to collect production dependencies (there are none —
+      # everything bundles into out/), so give it one on PATH.
+      - ln -s pnpm.mjs flatpak-node/pnpm/bin/pnpm
+      - PATH="$PWD/flatpak-node/pnpm/bin:$PATH" node flatpak-node/pnpm/bin/pnpm.mjs exec electron-builder --linux dir --config.electronDist="$PWD/electron-dist"
+      - install -d /app/autai
+      - cp -a release/*/linux-unpacked/. /app/autai/
+      # zypak ships its own sandbox helper; the bundled one is unused here.
+      - rm -f /app/autai/chrome-sandbox
+      # Desktop integration from the pinned source tree.
+      - install -Dm644 flatpak/io.github.upwindchange.Autai.desktop /app/share/applications/io.github.upwindchange.Autai.desktop
+      - install -Dm644 flatpak/io.github.upwindchange.Autai.metainfo.xml /app/share/metainfo/io.github.upwindchange.Autai.metainfo.xml
+      - for s in 16 24 32 48 128 256 512; do install -Dm644 "build/icons/${s}x${s}.png" "/app/share/icons/hicolor/${s}x${s}/apps/io.github.upwindchange.Autai.png"; done
+      # Electron must resolve the flatpak desktop file (the app id), not the
+      # one electron-builder generated — else the window icon breaks on Wayland.
+      - patch-electron-desktop-filename --desktop-filename io.github.upwindchange.Autai.desktop /app/autai/resources/app.asar
+      - install -Dm755 autai /app/bin/autai
