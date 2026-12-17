@@ -1,0 +1,146 @@
+app-id: top.wenmou.giligili
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: giligili
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-download
+  - --filesystem=xdg-pictures
+  - --filesystem=xdg-videos:ro
+  - --talk-name=org.kde.StatusNotifierWatcher
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - '*.la'
+  - '*.so'
+cleanup-commands:
+  - >-
+    sed -i '/<releases>/a\    <release type="stable" version="0.1.20" date="2026-12-18"/>'
+    /app/share/metainfo/$FLATPAK_ID.metainfo.xml
+modules:
+  - name: giligili
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/giligili/cargo
+    build-commands:
+      - sed -i 's/use crate::APP_ID;/use crate::desktop_id;/;s/Server::new(APP_ID,/Server::new(\&desktop_id(),/' crates/platform/src/media_session/linux.rs
+      - >-
+        cargo build --frozen --profile dist --package giligili --bin giligili -j "$FLATPAK_BUILDER_N_JOBS"
+        --config 'target.x86_64-unknown-linux-gnu.fontconfig.rustc-link-lib=["fontconfig"]'
+      - install -Dm755 target/dist/giligili /app/bin/giligili
+      - install -Dm644 scripts/linux/$FLATPAK_ID.metainfo.xml /app/share/metainfo/$FLATPAK_ID.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/giligili/LICENSE
+      - install -Dm644 crates/ui-kit/assets/iconoir/LICENSE /app/share/licenses/iconoir/LICENSE
+      - install -Dm644 logo.svg /app/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg
+      - install -Dm644 scripts/linux/giligili.desktop /app/share/applications/$FLATPAK_ID.desktop
+      - sed -i -E "s/^(Icon|StartupWMClass)=.*/\1=$FLATPAK_ID/" /app/share/applications/$FLATPAK_ID.desktop
+    sources:
+      - &release
+        type: archive
+        url: https://codeload.github.com/mengdehong/GiliGili/tar.gz/refs/tags/v0.1.20
+        archive-type: tar-gzip
+        sha256: af2e12019d07fc2d9ae8aea5ae77f5f6f9c33a90fd48ee873456a75ec04a448c
+      - cargo-sources.json
+  - name: zimg
+    config-opts: [--disable-static]
+    post-install:
+      - install -Dm644 COPYING /app/share/licenses/zimg/COPYING
+    sources:
+      - type: archive
+        url: https://codeload.github.com/sekrit-twc/zimg/tar.gz/refs/tags/release-3.0.6
+        archive-type: tar-gzip
+        sha256: be89390f13a5c9b2388ce0f44a5e89364a20c1c57ce46d382b1fcc3967057577
+  - name: libXpresent
+    config-opts: [--disable-static]
+    post-install:
+      - install -Dm644 COPYING /app/share/licenses/libXpresent/COPYING
+    sources:
+      - type: archive
+        url: https://www.x.org/releases/individual/lib/libXpresent-1.0.2.tar.xz
+        sha256: 4e5b21b4812206a4b223013606ae31170502c1043038777a1ef8f70c09d37602
+  - name: patchelf
+    cleanup: ['*']
+    sources:
+      - type: archive
+        url: https://github.com/NixOS/patchelf/releases/download/0.19.3/patchelf-0.19.3.tar.bz2
+        sha256: 20dbe23e9dbc4ad769078a867ad002c04297a069ff93c95fb72242dd55d4dd6f
+  - name: libmpv
+    buildsystem: simple
+    build-options:
+      env:
+        GILIGILI_OFFLINE: '1'
+        GILIGILI_SOURCE_CACHE: /run/build/libmpv/sources
+    build-commands:
+      - python3 -m pip install --no-index --no-deps --prefix=/app jinja2-*.whl
+      - CMAKE_BUILD_PARALLEL_LEVEL="$FLATPAK_BUILDER_N_JOBS" bash scripts/build-libmpv
+      - install -Dm755 build/libmpv.so.2 /app/lib/libmpv.so.2
+      - install -Dm644 build/libass.LICENSE /app/share/licenses/libass/LICENSE
+      - cd work && cp --parents mpv/Copyright mpv/LICENSE.* ffmpeg/COPYING.* ffmpeg/LICENSE.md dav1d/COPYING libplacebo/LICENSE libdisplay-info/LICENSE /app/share/licenses/
+    cleanup:
+      - /lib/python*
+    sources:
+      - *release
+      - type: file
+        url: https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl
+        sha256: 85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
+      - type: file
+        url: https://files.pythonhosted.org/packages/08/84/1ae2022a3562ac011c80c090e387a07e189d077b01fe58a266759b8fc2ff/meson-1.11.0-py3-none-any.whl
+        sha256: &meson 9774eb62bbf2cb8043aa3feb771c09b510d112c0c382221e29aea7453ecce753
+        dest: sources
+        dest-filename: *meson
+      - type: file
+        url: https://files.pythonhosted.org/packages/5b/a1/17b55d9c36f05bfa9225f5f1d75c1abd4e0fa992110a5d5e6545df96ea4f/glad2-2.0.8-py3-none-any.whl
+        sha256: &glad2 cfe84018233043554710aa747d0bf4be55015154f8bcd451765d1984bcc9d70b
+        dest: sources
+        dest-filename: *glad2
+      - type: file
+        url: https://codeload.github.com/videolan/dav1d/tar.gz/refs/tags/1.5.3
+        sha256: &dav1d cbe212b02faf8c6eed5b6d55ef8a6e363aaab83f15112e960701a9c3df813686
+        dest: sources
+        dest-filename: *dav1d
+      - type: file
+        url: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+        sha256: &ffmpeg 8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+        dest: sources
+        dest-filename: *ffmpeg
+      - type: file
+        url: https://codeload.github.com/haasn/libplacebo/tar.gz/refs/tags/v7.387.0
+        sha256: &libplacebo f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5
+        dest: sources
+        dest-filename: *libplacebo
+      - type: file
+        url: https://codeload.github.com/FFmpeg/nv-codec-headers/tar.gz/refs/tags/n12.2.72.0
+        sha256: &nv-codec-headers dbeaec433d93b850714760282f1d0992b1254fc3b5a6cb7d76fc1340a1e47563
+        dest: sources
+        dest-filename: *nv-codec-headers
+      - type: file
+        url: https://dri.freedesktop.org/libdrm/libdrm-2.4.120.tar.xz
+        sha256: &libdrm 3bf55363f76c7250946441ab51d3a6cc0ae518055c0ff017324ab76cdefb327a
+        dest: sources
+        dest-filename: *libdrm
+      - type: file
+        url: https://deb.debian.org/debian/pool/main/libd/libdisplay-info/libdisplay-info_0.2.0.orig.tar.bz2
+        sha256: &libdisplay-info f6cf2ddbba3753ae38de5113d1fcb8fab977dfaf5fb07b38cd68d8482765e208
+        dest: sources
+        dest-filename: *libdisplay-info
+      - type: file
+        url: https://codeload.github.com/libass/libass/tar.gz/refs/tags/0.17.4
+        sha256: &libass c287d180d93dc9c9021872574b618ac49027e84cc90e1289318b1ee68bb42251
+        dest: sources
+        dest-filename: *libass
+      - type: file
+        url: https://codeload.github.com/mpv-player/mpv/tar.gz/b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+        sha256: &mpv a4a79fa6ca728762ac407734b0f93dbcbba250c3bb3bf97b77a342042be802e4
+        dest: sources
+        dest-filename: *mpv
