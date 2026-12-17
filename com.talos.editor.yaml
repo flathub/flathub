@@ -1,0 +1,85 @@
+# Talos Crest — Flathub submission manifest (source build)
+#
+# This is the manifest to submit to https://github.com/flathub/flathub
+# (copy this file, cargo-sources.json and node-sources.json to the PR).
+# It builds Talos Crest from the tagged git source with vendored Rust
+# crates and an offline npm cache — no prebuilt binaries, no network
+# during the build. See docs/STORE_SUBMISSION.md.
+#
+# Regenerate the vendored sources after dependency changes:
+#   flatpak-cargo-generator Cargo.lock -o packaging/flathub/cargo-sources.json
+#   # NOTE: run the node generator from a clean copy of package.json +
+#   # package-lock.json with NO node_modules directory present, otherwise
+#   # it misclassifies installed packages as local sources and omits them:
+#   flatpak-node-generator npm <clean-copy>/package-lock.json --no-xdg-layout \
+#     -o packaging/flathub/node-sources.json
+app-id: com.talos.editor
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: talos-gui
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Editors need direct file access beyond the file portal (open/save in
+  # place, watch folders); the portal is also available for dialogs.
+  - --filesystem=home
+modules:
+  # Single module: the Rust/Node toolchains are installed into the staging
+  # dest, used for the build, then removed before the module finishes so
+  # they never ship in the app. x86_64 only for now (toolchain archives).
+  - name: talos-crest
+    buildsystem: simple
+    only-arches: [x86_64]
+    sources:
+      - type: git
+        url: https://github.com/an090487-wq/Talos-Crest.git
+        tag: v0.1.0
+        commit: bc342230828644c1385db3d08fbdcf0b8b0d2e62
+      - cargo-sources.json
+      - node-sources.json
+      - type: inline
+        contents: |
+          [source.crates-io]
+          replace-with = "vendored-sources"
+          [source.vendored-sources]
+          directory = "cargo/vendor"
+        dest: .cargo
+        dest-filename: config.toml
+      - type: archive
+        url: https://static.rust-lang.org/dist/rustc-1.99.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 2ff05ff9c08a90861e7f6e4065b40a8b87463b4576186fd613871c3e37f2091f
+        dest: rustc
+      - type: archive
+        url: https://static.rust-lang.org/dist/cargo-1.99.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 53f3521949404d595efb06a55c12c5658d4ed1c75566f33d3d514eaebe70bd8a
+        dest: cargo-dist
+      - type: archive
+        url: https://static.rust-lang.org/dist/rust-std-1.99.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 109b074225bf5b9ea3820890876bfdf4ed161adbfaf94b2b4b5984c85ee5d958
+        dest: rust-std
+      - type: archive
+        url: https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-x64.tar.xz
+        sha256: 1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
+        dest: node-dist
+    build-commands:
+      - ./rustc/install.sh --prefix=/usr/lib/sdk/rust --destdir=${FLATPAK_DEST} --components=rustc
+      - ./cargo-dist/install.sh --prefix=/usr/lib/sdk/rust --destdir=${FLATPAK_DEST} --components=cargo
+      - ./rust-std/install.sh --prefix=/usr/lib/sdk/rust --destdir=${FLATPAK_DEST} --components=rust-std-x86_64-unknown-linux-gnu
+      - install -d ${FLATPAK_DEST}/usr/lib/sdk/node && cp -a node-dist/. ${FLATPAK_DEST}/usr/lib/sdk/node/
+      - PATH=${FLATPAK_DEST}/usr/lib/sdk/node/bin:$PATH npm ci --offline --cache flatpak-node/npm-cache --prefix app
+      - PATH=${FLATPAK_DEST}/usr/lib/sdk/rust/bin:${FLATPAK_DEST}/usr/lib/sdk/node/bin:$PATH cargo build --offline --frozen --release -p talos-gui
+      - install -Dm755 target/release/talos-gui /app/bin/talos-gui
+      - cp -r languages registry /app/bin/
+      - mkdir -p /app/lib/com.talos.editor /app/lib/talos-gui
+      - cp -r languages registry /app/lib/com.talos.editor/
+      - cp -r languages registry /app/lib/talos-gui/
+      - install -Dm644 packaging/flatpak/com.talos.editor.desktop /app/share/applications/com.talos.editor.desktop
+      - install -Dm644 app/src-tauri/metainfo/com.talos.editor.metainfo.xml /app/share/metainfo/com.talos.editor.metainfo.xml
+      - install -Dm644 app/src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.talos.editor.png
+      - install -Dm644 app/src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/talos-gui.png
+      - install -Dm644 app/src-tauri/icons/icon.png /app/share/icons/hicolor/256x256/apps/com.talos.editor.png
+      - install -Dm644 app/src-tauri/icons/icon.png /app/share/icons/hicolor/256x256/apps/talos-gui.png
+      - rm -rf ${FLATPAK_DEST}/usr/lib/sdk
