@@ -1,0 +1,138 @@
+id: com.coccoc.Browser
+default-branch: stable
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.chromium.Chromium.BaseApp
+base-version: '26.08'
+command: coccoc-browser
+separate-locales: false
+
+finish-args:
+  - --require-version=1.8.2
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=all
+  - --socket=pulseaudio
+  - --socket=cups
+  - --share=network
+  - --filesystem=xdg-download
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-music
+  - --filesystem=xdg-videos
+  - --filesystem=xdg-pictures
+  - --filesystem=/run/.heim_org.h5l.kcm-socket
+  - --filesystem=host-etc
+  - --filesystem=xdg-run/pipewire-0
+  - --system-talk-name=org.bluez
+  - --system-talk-name=org.freedesktop.UPower
+  - --system-talk-name=org.freedesktop.Avahi
+  - --talk-name=org.freedesktop.FileManager1
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.kwalletd5
+  - --talk-name=org.kde.kwalletd6
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.gnome.SessionManager
+  - --talk-name=org.gnome.Mutter.IdleMonitor
+  - --own-name=org.mpris.MediaPlayer2.coccoc.*
+
+  # Read the host GNOME proxy settings through GSettings.
+  - --filesystem=xdg-run/dconf
+  - --filesystem=~/.config/dconf:ro
+  - --talk-name=ca.desrt.dconf
+  - --env=DCONF_USER_CONFIG_DIR=.config/dconf
+  - --env=GIO_EXTRA_MODULES=/app/lib/gio/modules
+  - --env=GSETTINGS_BACKEND=dconf
+  # Open the host GNOME Network panel from the browser's System settings.
+  - --talk-name=org.gnome.Settings
+
+  # Read KDE system proxy settings.
+  - --filesystem=~/.config/kioslaverc
+
+modules:
+  - name: dconf
+    buildsystem: meson
+    config-opts:
+      - -Dbash_completion=false
+      - -Dman=false
+      - -Dvapi=false
+    cleanup:
+      - /etc
+      - /include
+      - ca.desrt.dconf.service
+      - dconf.service
+      - dconf-service
+      - '*.pc'
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/dconf/51/dconf-51.0.tar.xz
+        sha256: e65c1b7867f836faad9f9ee04acf5c5a6cae2bbc784833fe093207e0cb590248
+        x-checker-data:
+          type: gnome
+          name: dconf
+          stable-only: true
+      - type: patch
+        path: dconf-override.patch
+
+  - name: zypak
+    sources:
+      - type: git
+        url: https://github.com/refi64/zypak
+        tag: v2025.09
+        commit: 693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+
+  - name: coccoc
+    buildsystem: simple
+    build-options:
+      strip: false
+      no-debuginfo: true
+    build-commands:
+      - bsdtar -xf coccoc.deb data.tar.xz
+      - mkdir -p "$FLATPAK_DEST/coccoc"
+      - >-
+        bsdtar -xf data.tar.xz -C "$FLATPAK_DEST/coccoc" --strip-components=4
+        --exclude='./opt/coccoc/browser/chrome-sandbox' ./opt/coccoc/browser
+      - test -x "$FLATPAK_DEST/coccoc/browser"
+      - install -Dm755 coccoc-sandbox-stub "$FLATPAK_DEST/coccoc/chrome-sandbox"
+      - install -Dm755 coccoc.sh "$FLATPAK_DEST/bin/coccoc-browser"
+      - install -Dm644 coccoc-cobalt.ini "$FLATPAK_DEST/etc/cobalt.ini"
+      - install -Dm644 com.coccoc.Browser.desktop "$FLATPAK_DEST/share/applications/com.coccoc.Browser.desktop"
+      - install -Dm644 com.coccoc.Browser.metainfo.xml "$FLATPAK_DEST/share/metainfo/com.coccoc.Browser.metainfo.xml"
+      - install -Dm644 com.coccoc.Browser.png "$FLATPAK_DEST/share/icons/hicolor/256x256/apps/com.coccoc.Browser.png"
+    sources:
+      - type: file
+        url: https://browser-linux.coccoc.com/deb/pool/main/coccoc-browser-stable_156.0.8078.102-1_amd64.deb
+        sha256: 2c643b9255e6afbdb438acecacb9ab5f79b1568feee13bb495089dd864657f41
+        dest-filename: coccoc.deb
+        only-arches:
+          - x86_64
+        x-checker-data:
+          type: html
+          url: https://browser-linux.coccoc.com/deb/pool/main/
+          version-pattern: 'href="coccoc-browser-stable_([0-9]+(?:\.[0-9]+){3}-[0-9]+)_amd64\.deb"'
+          url-template: 'https://browser-linux.coccoc.com/deb/pool/main/coccoc-browser-stable_${version}_amd64.deb'
+          is-main-source: true
+
+      - type: file
+        path: com.coccoc.Browser.desktop
+      - type: file
+        path: com.coccoc.Browser.metainfo.xml
+      - type: file
+        path: com.coccoc.Browser.png
+
+      - type: file
+        path: coccoc.sh
+      - type: file
+        path: coccoc-cobalt.ini
+
+      - type: script
+        dest-filename: coccoc-sandbox-stub
+        commands:
+          - printf '%s\n' "The Coc Coc Flatpak requires the Zypak launcher." >&2
+          - exit 1
