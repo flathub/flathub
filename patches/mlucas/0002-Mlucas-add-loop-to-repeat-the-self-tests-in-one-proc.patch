@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Date: Wed, 2 Dec 2026 18:32:20 +0100
+Subject: [PATCH] Mlucas: add -loop to repeat the self-tests in one process
+
+A program which uses the self-tests as a stability test of a CPU had to start
+Mlucas again for every pass. Each start repeats the initialization and leaves
+the core idle for a moment.
+
+-loop {int} repeats the selected self-tests {int} times, or until one of them
+fails if {int} is 0. A looping run stops at the first radix set which fails and
+exits with a nonzero status, rather than trying the remaining radix sets. Only
+the first pass writes cfg-file entries, so the file does not grow with the
+number of passes.
+
+Each test continues with the residue shift count left by the previous one, so
+without -shift the passes differ; '-shift 0' makes them identical.
+---
+ help.txt     | 10 ++++++++++
+ src/Mlucas.c | 23 +++++++++++++++++++++++
+ 2 files changed, 33 insertions(+)
+
+diff --git a/help.txt b/help.txt
+index 25627cd..16ffee2 100644
+--- a/help.txt
++++ b/help.txt
+@@ -302,6 +302,16 @@ The (very rough) time estimates are for 1000 iterations done using 4 or more cor
+ 	-s/-m means Lucas-Lehmer test iterations with initial seed 4, -f means Pe'pin-test
+ 	squarings with initial seed 3.
+ 
++ -loop {int}
++	Repeat the self-tests selected by the other options {int} times in the same process, or until
++	one of them fails if {int} is 0. With any {int} other than 1 the run stops at the first radix set
++	which fails (see the note on the exit status in section [1]), without trying the remaining ones.
++	Only the first pass writes cfg-file entries.
++	Unless -shift is used, each test continues with the residue shift count left by the one before
++	it, so the passes differ from each other; with '-shift 0' every pass does the same computation.
++	This is meant for stability testing, where restarting the program for every pass leaves the
++	CPU idle in between.
++
+ ======================
+ 
+ [9]: P-1 Factoring:
+diff --git a/src/Mlucas.c b/src/Mlucas.c
+index 7b56c01..7c68ea2 100644
+--- a/src/Mlucas.c
++++ b/src/Mlucas.c
+@@ -4042,6 +4042,7 @@ int 	main(int argc, char *argv[])
+ 	double	roerr_avg = 0, roerr_max = 0;
+ 	int		radix_set, radix_best, nradix_set_succeed;
+ 	int		selftest_fail = 0;	// Number of radix sets which gave a wrong residue or were halted by an error
++	uint32	nloop = 1, iloop = 0;	// -loop: number of passes over the self-tests (0 = until one fails), and passes done
+ 
+ 	uint32 mvec_res_t_idx = 0;	/* Lookup index into the res_triplet table */
+ 	uint32 new_data;
+@@ -4197,6 +4198,15 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
+ 			iters = (uint32)i64arg;
+ 		}
+ 
++		else if(STREQ(stFlag, "-loop"))
++		{
++			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
++			i64arg = atoll(stFlag);
++			// Must be < 2^32:
++			ASSERT(!(i64arg>>32), "-loop argument must be < 2^32 ... halting.");
++			nloop = (uint32)i64arg;
++		}
++
+ 		else if(STREQ(stFlag, "-fft") || STREQ(stFlag, "-fftlen"))
+ 		{
+ 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
+@@ -4769,6 +4779,7 @@ TIMING_TEST_LOOP:
+ 	/* What's the max. FFT length (in K) for the set of self-tests? */
+ 	maxFFT = MvecPtr[finish-1].fftLength;
+ 
++SELFTEST_LOOP:	// -loop returns to here for each further pass
+ 	for (xNum = start; xNum < finish; xNum++)    /* Step through the exponents */
+ 	{
+ 		new_data = FALSE;	Res64 = Res36m1 = Res35m1 = 0ull;
+@@ -4851,6 +4862,8 @@ TIMING_TEST_LOOP:
+ 				fprintf(stderr, "***** Excessive level of roundoff error detected - this radix set will not be used. *****\n");
+ 				if(radset >= 0)	// If user-specified radix set, do only that one:
+ 					goto DONE;
++				if(selftest_fail && nloop != 1)	// -loop: a stability test ends at the first failure
++					goto DONE;
+ 				runtime = 0.0; ++radix_set; continue;
+ 			}
+ 			else if(retVal)	// Bzzzzzzzzzzzt!!! That answer is incorrect. The penalty is death:
+@@ -4863,6 +4876,8 @@ TIMING_TEST_LOOP:
+ 					fprintf(stderr, "Error detected - this radix set will not be used.\n");
+ 				if(radset >= 0)	// If user-specified radix set, do only that one:
+ 					goto DONE;
++				if(selftest_fail && nloop != 1)	// -loop: a stability test ends at the first failure
++					goto DONE;
+ 				runtime = 0.0; ++radix_set; continue;
+ 			}
+ 			else if(radset >= 0)	// If user-specified radix set, do only that one:
+@@ -4889,6 +4904,7 @@ TIMING_TEST_LOOP:
+ 					nradix_set_succeed++;
+ 				} else {
+ 					++selftest_fail;	// Residue differs from that of the first radix set
++					if(nloop != 1) goto DONE;	// -loop: a stability test ends at the first failure
+ 					runtime = 0.0; ++radix_set; continue;
+ 				}
+ 			} else {	// If not a new-data self-tests (i.e. it's a regular -s one), getting here means the current radset succeeded:
+@@ -4933,6 +4949,8 @@ TIMING_TEST_LOOP:
+ 		{
+ 			sprintf(cbuf, "INFO: %d of %d radix-sets at FFT length %u K passed - writing cfg-file entry.\n",nradix_set_succeed,radix_set,iarg);
+ 			fprintf(stderr,"%s", cbuf);
++			// -loop: the first pass wrote the cfg-file entry for this FFT length, later ones only test
++			if(iloop) continue;
+ 
+ 			/* Divide by the number of iterations done in the self-test: */
+ 		#ifdef MULTITHREAD	// In || mode the mod_square routines use getRealTime() to accumulate wall-clock time, thus CLOCKS_PER_SEC not needed
+@@ -4993,6 +5011,11 @@ TIMING_TEST_LOOP:
+ 	}
+ 
+ DONE:
++	// -loop: repeat the self-tests until the requested number of passes is done or one of them fails
++	if(selfTest && !selftest_fail && (++iloop < nloop || !nloop)) {
++		fprintf(stderr, "INFO: self-test pass %u done, starting the next.\n\n", iloop);
++		goto SELFTEST_LOOP;
++	}
+ 	if(selftest_fail)
+ 		fprintf(stderr, "ERROR: %d radix set%s failed the self-test.\n", selftest_fail, selftest_fail == 1 ? "" : "s");
+ 	fprintf(stderr, "\n  Done ...\n\n");
