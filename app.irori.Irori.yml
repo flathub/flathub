@@ -1,8 +1,5 @@
-# Irori as a Flatpak. CI builds it from this checkout (`release.yml`); the
-# Flathub submission uses the same manifest with a `git` source pinned to a tag.
-#
-# cargo-sources.json is generated, not committed:
-#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+# Generate cargo-sources.json with:
+#   python3 flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
 id: app.irori.Irori
 runtime: org.gnome.Platform
 runtime-version: '50'
@@ -10,8 +7,6 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: irori
-# flatpak-builder also rewrites <launchable type="desktop-id"> in
-# app.irori.Irori.metainfo.xml when renaming irori.desktop.
 rename-desktop-file: irori.desktop
 rename-icon: irori
 
@@ -21,43 +16,34 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --socket=pulseaudio
-  # GPUs for rendering, and controllers for Big Picture and games.
+  # GPUs and controllers
   - --device=all
-  # 32-bit Wine needs the multiarch personality.
+  # 32-bit Wine needs multiarch
   - --allow=multiarch
   - --allow=per-app-dev-shm
-  # Game libraries, Wine prefixes, ROM folders and Steam's files live anywhere
-  # in the home folder or on other drives.
+  # Game libraries, Wine prefixes, and ROMs on home or external drives
   - --filesystem=home
   - --filesystem=/mnt
   - --filesystem=/media
   - --filesystem=/run/media
-  # Host application menu entries for installed games and launchers.
   - --filesystem=xdg-data/applications
-  # Flatpak Steam's library, playtime and userdata: `home` leaves out other
-  # apps' folders under ~/.var/app.
+  # home excludes other apps under ~/.var/app
   - --filesystem=~/.var/app/com.valvesoftware.Steam
-  # Read-only access to other Flatpak game launchers for discovery and import.
   - --filesystem=~/.var/app/com.heroicgameslauncher.hgl:ro
   - --filesystem=~/.var/app/net.lutris.Lutris:ro
   - --filesystem=~/.var/app/io.github.Faugus.faugus-launcher:ro
   - --filesystem=~/.var/app/com.usebottles.bottles:ro
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Sleep inhibition while a game runs.
-  - --talk-name=org.freedesktop.ScreenSaver
-  - --talk-name=org.freedesktop.PowerManagement.Inhibit
+  # Big Picture power actions and PrepareForSleep events (inhibition uses org.freedesktop.portal.Inhibit)
   - --system-talk-name=org.freedesktop.login1
-  # Big Picture's Log out, through the desktop's session manager (GNOME,
-  # MATE and Cinnamon answer as org.gnome.SessionManager; Plasma; Xfce).
   - --talk-name=org.gnome.SessionManager
   - --talk-name=org.kde.Shutdown
   - --talk-name=org.kde.ksmserver
   - --talk-name=org.kde.KWin
   - --talk-name=org.kde.KWin.ScreenShot2
   - --talk-name=org.xfce.SessionManager
-  # Steam, Ludusavi, Lutris and other tools installed on the host, started
-  # with `flatpak-spawn --host` (irori_core::host).
+  # Launch host tools (Steam, Lutris, Ludusavi, etc.) via flatpak-spawn --host
   - --talk-name=org.freedesktop.Flatpak
   - --env=PATH=/app/bin:/app/utils/bin:/usr/bin
 
@@ -94,8 +80,7 @@ modules:
           /app/lib32
           /app/lib/i386-linux-gnu
 
-  # Opt-in BitTorrent engine (BitTorrent remains disabled by default until
-  # explicitly enabled by the user). Installs /app/bin/aria2c.
+  # Optional BitTorrent backend (disabled by default)
   - name: aria2
     buildsystem: autotools
     config-opts:
@@ -134,10 +119,7 @@ modules:
         CARGO_HOME: /run/build/irori/cargo
         CARGO_NET_OFFLINE: 'true'
     build-commands:
-      # org.gnome.Platform//50 ships glibc >= 2.40 (DT_RELR safe); enable
-      # --icf=safe, pack-relative-relocs, and force-unwind-tables=no (stripped
-      # panic=abort release) using rustc's bundled rust-lld (or system ld.lld)
-      # to trim .text, .eh_frame, and .rela.dyn size and startup RssFile.
+      # GNOME 50 has glibc >= 2.40 (DT_RELR safe) and release builds use panic=abort
       - |
         LD_DIR="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
         if [ -x "$LD_DIR/ld.lld" ]; then
