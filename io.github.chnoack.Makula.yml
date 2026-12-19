@@ -1,0 +1,129 @@
+# Flathub manifest for Makula, built from the release tag.
+# Upstream: https://github.com/chnoack/makula (flatpak/ there builds the
+# working copy). cargo-sources.json is written by flatpak/cargo-sources.py.
+
+id: io.github.chnoack.Makula
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: makula
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Save As writes a document's pages as numbered images next to the chosen
+  # name, and saving an opened image offers its folder: both need more than
+  # the one file a file dialog hands over.
+  - --filesystem=home
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  # Encodings for Chinese, Japanese and Korean PDFs.
+  - name: poppler-data
+    buildsystem: cmake-ninja
+    builddir: true
+    sources:
+      - type: archive
+        url: https://poppler.freedesktop.org/poppler-data-0.4.12.tar.gz
+        sha256: c835b640a40ce357e1b83666aabd95edffa24ddddd49b8daff63adb851cdab74
+
+  - name: poppler
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_GLIB=ON
+      - -DENABLE_UTILS=OFF
+      - -DENABLE_CPP=OFF
+      - -DENABLE_QT5=OFF
+      - -DENABLE_QT6=OFF
+      - -DENABLE_BOOST=OFF
+      - -DENABLE_GPGME=OFF
+      - -DENABLE_LIBCURL=OFF
+      - -DENABLE_GOBJECT_INTROSPECTION=OFF
+      - -DENABLE_GTK_DOC=OFF
+      - -DBUILD_GTK_TESTS=OFF
+      - -DBUILD_CPP_TESTS=OFF
+      - -DBUILD_MANUAL_TESTS=OFF
+    sources:
+      - type: archive
+        url: https://poppler.freedesktop.org/poppler-26.12.0.tar.xz
+        sha256: 1c15f3b4ce790e30bc3c4d32d98efb068a4d48701820ea377d257ced083be024
+
+  - name: leptonica
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_PROG=OFF
+      - -DSW_BUILD=OFF
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+        sha256: c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
+
+  - name: tesseract
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DBUILD_TESTS=OFF
+      - -DGRAPHICS_DISABLED=ON
+      - -DDISABLE_CURL=ON
+      - -DDISABLE_ARCHIVE=ON
+      - -DOPENMP_BUILD=OFF
+      - -DSW_BUILD=OFF
+      # Where it finds its models: /app/share/tessdata.
+      - -DTESSDATA_PREFIX=/app/share
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz
+        sha256: b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79
+
+  # Tesseract's standard models for the languages Makula preselects. Add
+  # others the same way, from https://github.com/tesseract-ocr/tessdata.
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t /app/share/tessdata eng.traineddata deu.traineddata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata/raw/4.1.0/eng.traineddata
+        sha256: daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata/raw/4.1.0/deu.traineddata
+        sha256: 896b3b4956503ab9daa10285db330881b2d74b70d889b79262cc534b9ec699a4
+
+  - name: makula
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/makula/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 -t /app/bin target/release/makula
+      - install -Dm644 -t /app/share/applications linux/io.github.chnoack.Makula.desktop
+      - install -Dm644 -t /app/share/metainfo linux/io.github.chnoack.Makula.metainfo.xml
+      - install -Dm644 -t /app/share/icons/hicolor/scalable/apps icons/io.github.chnoack.Makula.svg
+    sources:
+      - type: git
+        url: https://github.com/chnoack/makula.git
+        tag: v0.7.0
+        commit: b65bdb56e28cdb6fc5b876b818167342a6286a02
+      - cargo-sources.json
