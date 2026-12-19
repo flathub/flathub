@@ -1,0 +1,161 @@
+# Irori as a Flatpak. CI builds it from this checkout (`release.yml`); the
+# Flathub submission uses the same manifest with a `git` source pinned to a tag.
+#
+# cargo-sources.json is generated, not committed:
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+id: app.irori.Irori
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: irori
+# flatpak-builder also rewrites <launchable type="desktop-id"> in
+# app.irori.Irori.metainfo.xml when renaming irori.desktop.
+rename-desktop-file: irori.desktop
+rename-icon: irori
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # GPUs for rendering, and controllers for Big Picture and games.
+  - --device=all
+  # 32-bit Wine needs the multiarch personality.
+  - --allow=multiarch
+  - --allow=per-app-dev-shm
+  # Game libraries, Wine prefixes, ROM folders and Steam's files live anywhere
+  # in the home folder or on other drives.
+  - --filesystem=home
+  - --filesystem=/mnt
+  - --filesystem=/media
+  - --filesystem=/run/media
+  # Host application menu entries for installed games and launchers.
+  - --filesystem=xdg-data/applications
+  # Flatpak Steam's library, playtime and userdata: `home` leaves out other
+  # apps' folders under ~/.var/app.
+  - --filesystem=~/.var/app/com.valvesoftware.Steam
+  # Read-only access to other Flatpak game launchers for discovery and import.
+  - --filesystem=~/.var/app/com.heroicgameslauncher.hgl:ro
+  - --filesystem=~/.var/app/net.lutris.Lutris:ro
+  - --filesystem=~/.var/app/io.github.Faugus.faugus-launcher:ro
+  - --filesystem=~/.var/app/com.usebottles.bottles:ro
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Sleep inhibition while a game runs.
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.freedesktop.PowerManagement.Inhibit
+  - --system-talk-name=org.freedesktop.login1
+  # Big Picture's Log out, through the desktop's session manager (GNOME,
+  # MATE and Cinnamon answer as org.gnome.SessionManager; Plasma; Xfce).
+  - --talk-name=org.gnome.SessionManager
+  - --talk-name=org.kde.Shutdown
+  - --talk-name=org.kde.ksmserver
+  - --talk-name=org.kde.KWin
+  - --talk-name=org.kde.KWin.ScreenShot2
+  - --talk-name=org.xfce.SessionManager
+  # Steam, Ludusavi, Lutris and other tools installed on the host, started
+  # with `flatpak-spawn --host` (irori_core::host).
+  - --talk-name=org.freedesktop.Flatpak
+  - --env=PATH=/app/bin:/app/utils/bin:/usr/bin
+
+add-extensions:
+  org.freedesktop.Platform.Compat.i386:
+    directory: lib/i386-linux-gnu
+    version: '25.08'
+  org.freedesktop.Platform.Compat.i386.Debug:
+    directory: lib/debug/lib/i386-linux-gnu
+    version: '25.08'
+    no-autodownload: true
+  org.freedesktop.Platform.GL32:
+    directory: lib/i386-linux-gnu/GL
+    version: '1.4'
+    versions: 25.08;1.4
+    subdirectories: true
+    no-autodownload: true
+    autodelete: false
+    add-ld-path: lib
+    merge-dirs: vulkan/icd.d;glvnd/egl_vendor.d;OpenCL/vendors;lib/dri;lib/d3d;vulkan/explicit_layer.d;vulkan/implicit_layer.d
+    download-if: active-gl-driver
+    enable-if: active-gl-driver
+
+modules:
+  - name: i386-compat
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/i386-linux-gnu /app/lib/i386-linux-gnu/GL /app/lib/debug/lib/i386-linux-gnu
+      - install -Dm644 ld.so.conf /app/etc/ld.so.conf
+    sources:
+      - type: inline
+        dest-filename: ld.so.conf
+        contents: |
+          /app/lib32
+          /app/lib/i386-linux-gnu
+
+  # Opt-in BitTorrent engine (BitTorrent remains disabled by default until
+  # explicitly enabled by the user). Installs /app/bin/aria2c.
+  - name: aria2
+    buildsystem: autotools
+    config-opts:
+      - --enable-bittorrent
+      - --disable-metalink
+      - --disable-nls
+      - --without-gnutls
+      - --without-libnettle
+      - --without-libgmp
+      - --without-libgcrypt
+      - --without-libcares
+      - --without-libssh2
+      - --without-sqlite3
+      - --without-libuv
+      - --without-libxml2
+      - --without-libexpat
+      - --with-openssl
+      - --with-libz
+    cleanup:
+      - /share/doc
+      - /share/man
+      - /share/locale
+      - /share/bash-completion
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz
+        sha256: 60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b
+
+  - name: irori
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/irori/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      # org.gnome.Platform//50 ships glibc >= 2.40 (DT_RELR safe); enable
+      # --icf=safe, pack-relative-relocs, and force-unwind-tables=no (stripped
+      # panic=abort release) using rustc's bundled rust-lld (or system ld.lld)
+      # to trim .text, .eh_frame, and .rela.dyn size and startup RssFile.
+      - |
+        LD_DIR="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+        if [ -x "$LD_DIR/ld.lld" ]; then
+          export RUSTFLAGS="-C link-arg=-B$LD_DIR -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--icf=safe -C link-arg=-Wl,-z,pack-relative-relocs -C force-unwind-tables=no"
+        elif command -v ld.lld >/dev/null 2>&1; then
+          export RUSTFLAGS="-C link-arg=-fuse-ld=lld -C link-arg=-Wl,--icf=safe -C link-arg=-Wl,-z,pack-relative-relocs -C force-unwind-tables=no"
+        else
+          export RUSTFLAGS="-C link-arg=-Wl,-z,pack-relative-relocs -C force-unwind-tables=no"
+        fi
+        cargo --offline build --release --locked -p irori -p irori-sign-in
+      - install -Dm755 target/release/irori /app/bin/irori
+      - install -Dm755 target/release/irori-sign-in /app/bin/irori-sign-in
+      - install -Dm644 packaging/irori.desktop /app/share/applications/irori.desktop
+      - install -Dm644 packaging/irori.svg /app/share/icons/hicolor/scalable/apps/irori.svg
+      - install -Dm644 packaging/linux/app.irori.Irori.metainfo.xml /app/share/metainfo/app.irori.Irori.metainfo.xml
+    sources:
+      - type: git
+        url: https://github.com/irori-app/irori.git
+        tag: v1.6.7
+        commit: 6d7e653af68137ab397df7edec225a2521605059
+      - cargo-sources.json
