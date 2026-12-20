@@ -1,0 +1,68 @@
+app-id: net.openboiler.OpenBoiler
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: boiler-ui
+finish-args:
+  # Network access for catalog fetches and game downloads.
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Games library, installs, and persistent transfer queue live here.
+  - --filesystem=xdg-data/OpenBoiler:create
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/gtk-doc
+  - /man
+  - /share/doc
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  # Build boiler-core, boiler-cli, and boiler-ui from the workspace Cargo.lock.
+  # cargo-sources.json is generated offline with flatpak-cargo-generator (see README.md).
+  - name: openboiler
+    buildsystem: simple
+    build-commands:
+      - export PATH="/usr/lib/sdk/rust-stable/bin:$PATH"
+      - cargo --version
+      # cargo-sources.json vendors every dependency (with .cargo-checksum.json
+      # files and a cargo/config source replacement) under $PWD/cargo.
+      - CARGO_HOME="$PWD/cargo" cargo build --release --locked --offline --bin boiler-ui --bin boiler-cli
+      - install -Dm755 target/release/boiler-ui /app/bin/boiler-ui
+      - install -Dm755 target/release/boiler-cli /app/bin/boiler-cli
+      # Desktop entry and AppStream metadata are overlaid as separate file
+      # sources (they post-date the v1.2.0 tag checkout).
+      - install -Dm644 net.openboiler.OpenBoiler.desktop /app/share/applications/net.openboiler.OpenBoiler.desktop
+      - install -Dm644 net.openboiler.OpenBoiler.metainfo.xml /app/share/metainfo/net.openboiler.OpenBoiler.metainfo.xml
+      # Icons are overlaid as separate file sources so the refreshed artwork
+      # (post-v1.2.0) is used even though the app source is tag-pinned.
+      - install -Dm644 128x128.png /app/share/icons/hicolor/128x128/apps/net.openboiler.OpenBoiler.png
+      - install -Dm644 256x256.png /app/share/icons/hicolor/256x256/apps/net.openboiler.OpenBoiler.png
+    sources:
+      # App source pinned to the exact v1.2.0 release tag/commit.
+      - type: git
+        url: https://github.com/nanidev/OpenBoiler.git
+        tag: v1.2.0
+        commit: 279dbee91dd459113fdac30fdb216f302a20f863
+      # Offline vendored crates for the workspace Cargo.lock (generated from the
+      # identical lockfile at tag v1.2.0). Regenerate with:
+      #   pipx install flatpak-cargo-generator
+      #   flatpak-cargo-generator Cargo.lock -o packaging/flathub/cargo-sources.json
+      - cargo-sources.json
+      - type: file
+        path: net.openboiler.OpenBoiler.desktop
+      - type: file
+        path: net.openboiler.OpenBoiler.metainfo.xml
+      # Refreshed icon artwork (kept next to this manifest so the Flathub
+      # new-pr branch is fully self-contained).
+      - type: file
+        path: 128x128.png
+      - type: file
+        path: 256x256.png
