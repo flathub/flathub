@@ -1,0 +1,87 @@
+id: com.lodenotes.Lode
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: lode
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  # Based on Flathub shared-modules revision 34add58f536223b780a3c9f077980cdaa51fc81f.
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+  - name: tauri-gstreamer-plugin
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/tauri-gstreamer-plugin/cargo
+    build-commands:
+      # The v0.0.2 tag still lists the plugin itself as v0.0.1 in Cargo.lock.
+      - >-
+        sed -i '/^name = "gst-plugin-tauri"$/{n;s/^version = "0\.0\.1"$/version = "0.0.2"/;}'
+        Cargo.lock
+      - cargo build --release --locked --offline
+      - >-
+        install -Dm755 target/release/libgsttauriasset.so
+        /app/lib/gstreamer-1.0/libgsttauriasset.so
+      - install -Dm644 LICENSE-MIT /app/share/licenses/tauri-gstreamer-plugin/LICENSE-MIT
+      - install -Dm644 LICENSE-APACHE-2.0 /app/share/licenses/tauri-gstreamer-plugin/LICENSE-APACHE-2.0
+    sources:
+      - type: git
+        url: https://github.com/tauri-apps/tauri-gstreamer-plugin.git
+        tag: gst-plugin-tauri-v0.0.2
+        commit: 17eb91d8402ed0286ed0be6a086acad8e10e6c15
+      - gstreamer-cargo-sources.json
+
+  - name: lode
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node22/bin:/usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/lode/cargo
+        CARGO_NET_OFFLINE: 'true'
+        npm_config_cache: /run/build/lode/flatpak-node/npm-cache
+        npm_config_nodedir: /usr/lib/sdk/node22
+        npm_config_offline: 'true'
+    build-commands:
+      - npm ci --offline
+      # Package the executable directly. Tauri's Debian bundler downloads the media plugin.
+      - >-
+        npm run tauri -- build --no-bundle
+        --config '{"identifier":"com.lodenotes.Lode"}' -- --locked
+      - install -Dm755 src-tauri/target/release/lode /app/bin/lode
+      - install -Dm644 LICENSE /app/share/licenses/lode/LICENSE
+      - >-
+        install -Dm644 scripts/flatpak/com.lodenotes.Lode.desktop
+        /app/share/applications/com.lodenotes.Lode.desktop
+      - >-
+        install -Dm644 src-tauri/icons/32x32.png
+        /app/share/icons/hicolor/32x32/apps/com.lodenotes.Lode.png
+      - >-
+        install -Dm644 src-tauri/icons/128x128.png
+        /app/share/icons/hicolor/128x128/apps/com.lodenotes.Lode.png
+      - install -d /app/share/icons/hicolor/512x512/apps
+      - >-
+        ffmpeg -v error -nostdin -i src-tauri/icons/source.png
+        -vf scale=512:512:flags=lanczos -frames:v 1 -update 1
+        /app/share/icons/hicolor/512x512/apps/com.lodenotes.Lode.png
+      - >-
+        install -Dm644 scripts/flatpak/com.lodenotes.Lode.metainfo.xml
+        /app/share/metainfo/com.lodenotes.Lode.metainfo.xml
+    sources:
+      - type: archive
+        url: https://github.com/lode-notes/lode/releases/download/v1.4.2/Lode-v1.4.2-flatpak-source.tar.gz
+        sha256: 8f4ce6229f8486b0ed928ca592df7fdaae1dcc4179982a89e9122f1f57d684ee
+      - npm-sources.json
+      - cargo-sources.json
