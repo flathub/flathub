@@ -1,0 +1,123 @@
+# Flatpak manifest (Flathub): VI Translator built from source.
+# Regenerate cargo-sources.json for every release:
+#   python3 flatpak-cargo-generator.py <checkout>/Cargo.lock -o cargo-sources.json
+# (https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo)
+id: app.vitranslator.VITranslator
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang for the bindgen in tesseract-sys / leptonica-sys. Pick the llvmNN that exists for
+  # this runtime's freedesktop branch: flatpak remote-ls flathub --runtime | grep Extension.llvm
+  - org.freedesktop.Sdk.Extension.llvm22
+command: vi-translator
+
+finish-args:
+  - --share=network # translation services, Remote Play, the reviewed translations
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio # the Remote Play player's sound
+  - --device=all # capture cards (V4L2), game controllers (SDL, hidraw), the GPU
+  # the translation memory and snapshots
+  - --filesystem=xdg-documents/VI Translator:create
+  - --filesystem=xdg-pictures/VI Translator:create
+
+modules:
+  - name: leptonica
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+      - --disable-programs
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/cmake
+      - '*.la'
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+        sha256: c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
+
+  - name: tesseract
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+      - --disable-openmp
+      - --disable-graphics
+      - --disable-doc
+      - --without-curl
+      - --without-archive
+    # headers and .pc files are needed while building the app; cleanup runs only at the very end
+    cleanup:
+      - /bin
+      - /include
+      - /lib/pkgconfig
+      - '*.la'
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.6.tar.gz
+        sha256: 0344a7f4dee60cb59aa3898537db71e704657e7ed5d1ab3d4abf21f15c8a6cdd
+      # English (Tesseract's default data dir here is /app/share/tessdata)
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+    post-install:
+      - install -Dm644 eng.traineddata /app/share/tessdata/eng.traineddata
+
+  # ONNX Runtime for the offline translator and PaddleOCR. The `ort` crate downloads it from
+  # cdn.pyke.io at build time, which the Flatpak build sandbox can't do, so it is supplied here
+  # (the version ort 2.0.0-rc.15 is built against) and linked dynamically.
+  - name: onnxruntime
+    buildsystem: simple
+    build-commands:
+      - install -d /app/lib /app/include/onnxruntime
+      - cp -a lib/libonnxruntime.so* /app/lib/
+      - cp -a include/. /app/include/onnxruntime/
+    cleanup:
+      - /include
+    sources:
+      - type: archive
+        only-arches: [x86_64]
+        url: https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz
+        sha256: cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57
+      - type: archive
+        only-arches: [aarch64]
+        url: https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-aarch64-1.31.0.tgz
+        sha256: c5b8b3cca31f3d643a3b313b8f42e2d0f16a4fcefd02cda343d97bd5306afaab
+
+  - name: vi-translator
+    buildsystem: simple
+    build-options:
+      # no SDK CFLAGS here: the cc crate appends them after a crate's own flags, so the SDK's -O2
+      # overrode the -O0 aws-lc-sys needs for jitterentropy (which #errors when optimized). The
+      # crates' build scripts still pick the optimization for all other C code, as in the release build.
+      cflags: ''
+      cflags-override: true
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
+      env:
+        CARGO_HOME: /run/build/vi-translator/cargo # must match this module's name
+        CARGO_NET_OFFLINE: 'true'
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+        # link the ONNX Runtime above instead of downloading one
+        ORT_LIB_LOCATION: /app/lib
+        ORT_PREFER_DYNAMIC_LINK: '1'
+        # SDL's and libopus's CMake files predate CMake 4 (also in .cargo/config.toml)
+        CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    build-commands:
+      - cargo --offline build --release --locked
+      - install -Dm755 target/release/vi-translator /app/bin/vi-translator
+      - install -Dm644 packaging/linux/app.vitranslator.VITranslator.desktop /app/share/applications/app.vitranslator.VITranslator.desktop
+      - install -Dm644 packaging/linux/app.vitranslator.VITranslator.metainfo.xml /app/share/metainfo/app.vitranslator.VITranslator.metainfo.xml
+      - for s in 128 256 512; do install -Dm644 packaging/linux/icons/$s.png /app/share/icons/hicolor/${s}x${s}/apps/app.vitranslator.VITranslator.png; done
+    sources:
+      # submodules (core, chiaki-ng, mbedtls and theirs) come with it: flatpak-builder fetches them.
+      # main after v2.2.0: the first commit with packaging/linux (v2.2.0 lacks it). Same Cargo.lock
+      # and submodules as v2.2.0, so the v2.2.0 cargo-sources.json fits. Switch to the next
+      # release tag (tag: + commit:) once there is one.
+      - type: git
+        url: https://github.com/vi-translator/vi-translator-desktop.git
+        commit: a159a0af14452e52aad4d25f36a51006a4438011
+      - cargo-sources.json
