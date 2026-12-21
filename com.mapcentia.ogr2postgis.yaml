@@ -1,0 +1,322 @@
+# Flatpak manifest for ogr2postgis.
+#
+# Build and install locally (from the repository root):
+#   flatpak run org.flatpak.Builder --user --install --force-clean \
+#       build-flatpak flatpak/com.mapcentia.ogr2postgis.yaml
+#
+# Run:
+#   flatpak run com.mapcentia.ogr2postgis                         # GUI
+#   flatpak run --command=ogr2postgis com.mapcentia.ogr2postgis   # CLI
+id: com.mapcentia.ogr2postgis
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: ogr2postgis_gui
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Connects to PostgreSQL over TCP.
+  - --share=network
+  # Scans arbitrary directory trees recursively and opens sidecar files
+  # (.dbf, .dat, .prj, ...) that a file chooser portal would not expose.
+  - --filesystem=host
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/pkgconfig
+  - /share/aclocal
+  - /share/doc
+  - /share/man
+  - /share/arrow
+  - /share/gdb
+  - /share/bash-completion
+  - '*.a'
+  - '*.la'
+
+modules:
+  - name: wxwidgets
+    config-opts:
+      - --with-gtk=3
+      - --without-opengl
+      - --disable-webview
+      - --disable-mediactrl
+      - --disable-tests
+    cleanup:
+      - /bin
+      - /lib/wx
+      - /share/bakefile
+    sources:
+      - type: archive
+        url: https://github.com/wxWidgets/wxWidgets/releases/download/v3.4.0/wxWidgets-3.4.0.tar.bz2
+        sha256: e23668b201f7be4379db70006e307414657a1739300c3720f5915947533031f9
+        x-checker-data:
+          type: anitya
+          project-id: 5150
+          stable-only: true
+          url-template: https://github.com/wxWidgets/wxWidgets/releases/download/v$version/wxWidgets-$version.tar.bz2
+
+  - name: proj
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+      - -DBUILD_APPS=OFF
+    sources:
+      - type: git
+        url: https://github.com/OSGeo/PROJ.git
+        tag: 9.9.0
+        commit: 1df2be61c0e4732aa1326126113776b291ae7657
+        x-checker-data:
+          type: git
+          tag-pattern: ^([0-9.]+)$
+
+  - name: geos
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+      - -DBUILD_DOCUMENTATION=OFF
+    cleanup:
+      - /bin
+    sources:
+      - type: archive
+        url: https://download.osgeo.org/geos/geos-3.15.1.tar.bz2
+        sha256: 8eb6dc2ea78b00c2f5109c6b0dba9e028c60bad42d7b1b0cc9952b12dc71f571
+        x-checker-data:
+          type: anitya
+          project-id: 13493
+          stable-only: true
+          url-template: https://download.osgeo.org/geos/geos-$version.tar.bz2
+
+  # Only libpq is needed; the server and client programs are removed again.
+  - name: postgresql
+    config-opts:
+      - --disable-rpath
+      - --with-openssl
+    cleanup:
+      - /bin
+      - /lib/postgresql
+      - /share/postgresql
+    sources:
+      - type: archive
+        url: https://ftp.postgresql.org/pub/source/v19.0/postgresql-19.0.tar.bz2
+        sha256: a89fd70efbad6a08c7dbed8d4872e3af30170d9e5ca9dc7906523be95b4e692d
+        x-checker-data:
+          type: anitya
+          project-id: 5601
+          stable-only: true
+          url-template: https://ftp.postgresql.org/pub/source/v$version/postgresql-$version.tar.bz2
+
+  # Apache Arrow provides the Parquet/GeoParquet reader used by GDAL.
+  - name: arrow
+    buildsystem: cmake-ninja
+    builddir: true
+    subdir: cpp
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DARROW_DEPENDENCY_SOURCE=SYSTEM
+      - -DARROW_BUILD_STATIC=OFF
+      - -DARROW_PARQUET=ON
+      - -DARROW_FILESYSTEM=ON
+      - -DARROW_MIMALLOC=OFF
+      - -DARROW_WITH_BROTLI=ON
+      - -DARROW_WITH_BZ2=ON
+      - -DARROW_WITH_LZ4=ON
+      - -DARROW_WITH_SNAPPY=ON
+      - -DARROW_WITH_ZLIB=ON
+      - -DARROW_WITH_ZSTD=ON
+    sources:
+      - type: archive
+        url: https://archive.apache.org/dist/arrow/arrow-26.0.1/apache-arrow-26.0.1.tar.gz
+        sha256: 1dd1b6701d9de58a4ed82b107539682f46ef6b9e22747e18e03204125c05a987
+        x-checker-data:
+          type: html
+          url: https://archive.apache.org/dist/arrow/
+          version-pattern: href="arrow-([0-9.]+)/"
+          url-template: https://archive.apache.org/dist/arrow/arrow-$version/apache-arrow-$version.tar.gz
+    modules:
+      - name: boost
+        buildsystem: simple
+        build-commands:
+          - ./bootstrap.sh --prefix=${FLATPAK_DEST}
+          - ./b2 install --with-headers -j ${FLATPAK_BUILDER_N_JOBS} headers variant=release
+            threading=multi --layout=system
+        cleanup:
+          - '*'
+        sources:
+          - type: archive
+            url: https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.bz2
+            sha256: 5c1d40cb8e19adbf740a4ec2da35b3e58f3f5804b1dce44deb53df72193cbc6c
+            x-checker-data:
+              type: anitya
+              project-id: 6845
+              url-template: https://archives.boost.io/release/$version/source/boost_${major}_${minor}_$patch.tar.bz2
+
+      - name: rapidjson
+        buildsystem: cmake-ninja
+        config-opts:
+          - -DRAPIDJSON_BUILD_DOC=OFF
+          - -DRAPIDJSON_BUILD_EXAMPLES=OFF
+          - -DRAPIDJSON_BUILD_TESTS=OFF
+          - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        cleanup:
+          - '*'
+        sources:
+          - type: archive
+            url: https://github.com/miloyip/rapidjson/archive/232389d4f1012dddec4ef84861face2d2ba85709.tar.gz
+            sha256: b9290a9a6d444c8e049bd589ab804e0ccf2b05dc5984a19ed5ae75d090064806
+
+      - name: xsimd
+        buildsystem: cmake-ninja
+        config-opts:
+          - -DBUILD_TESTS=OFF
+        cleanup:
+          - '*'
+        sources:
+          - type: archive
+            url: https://github.com/xtensor-stack/xsimd/archive/14.3.0.tar.gz
+            sha256: b3d50e7a73fbf4642ceef30131c93414901d69eee41c2a5302db650b03e2c792
+            x-checker-data:
+              type: html
+              url: https://github.com/xtensor-stack/xsimd/tags
+              version-pattern: /releases/tag/([0-9.]+)
+              url-template: https://github.com/xtensor-stack/xsimd/archive/$version.tar.gz
+
+      - name: simdjson
+        buildsystem: cmake-ninja
+        builddir: true
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=Release
+          - -DBUILD_SHARED_LIBS=ON
+          - -DSIMDJSON_ALLOW_DOWNLOADS=OFF
+        sources:
+          - type: archive
+            url: https://github.com/simdjson/simdjson/archive/v5.4.1.tar.gz
+            sha256: 69441a278d01f834d3af21b6298ed7943afebfd04053b3830d584b2c4149f646
+            x-checker-data:
+              type: html
+              url: https://github.com/simdjson/simdjson/tags
+              version-pattern: /releases/tag/v([0-9.]+)
+              url-template: https://github.com/simdjson/simdjson/archive/v$version.tar.gz
+
+      - name: uriparser
+        buildsystem: cmake-ninja
+        builddir: true
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=Release
+          - -DURIPARSER_BUILD_TESTS=OFF
+          - -DURIPARSER_BUILD_DOCS=OFF
+          - -DURIPARSER_BUILD_TOOLS=OFF
+        sources:
+          - type: archive
+            url: https://github.com/uriparser/uriparser/releases/download/uriparser-1.0.3/uriparser-1.0.3.tar.bz2
+            sha256: 5daa0757f9866af8535398e7a49278faa6af1ff81695c9280c3a5a424bb328c6
+            x-checker-data:
+              type: anitya
+              project-id: 10160
+              stable-only: true
+              url-template: https://github.com/uriparser/uriparser/releases/download/uriparser-$version/uriparser-$version.tar.bz2
+
+      - name: thrift
+        buildsystem: cmake-ninja
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=Release
+          - -DBUILD_SHARED_LIBS=ON
+          - -DBUILD_COMPILER=OFF
+          - -DBUILD_TESTING=OFF
+          - -DBUILD_TUTORIALS=OFF
+          - -DWITH_AS3=OFF
+          - -DWITH_C_GLIB=OFF
+          - -DWITH_JAVA=OFF
+          - -DWITH_JAVASCRIPT=OFF
+          - -DWITH_NODEJS=OFF
+          - -DWITH_PYTHON=OFF
+          - -DWITH_LIBEVENT=OFF
+          - -DWITH_OPENSSL=OFF
+          - -DWITH_QT5=OFF
+          - -DWITH_ZLIB=OFF
+        sources:
+          - type: archive
+            url: https://archive.apache.org/dist/thrift/0.25.0/thrift-0.25.0.tar.gz
+            sha256: 66da4707214c54c94bac082103dc67adaf9e08925662700f269170a7b534b214
+            x-checker-data:
+              type: html
+              url: https://archive.apache.org/dist/thrift/
+              version-pattern: href="([0-9.]+)/"
+              url-template: https://archive.apache.org/dist/thrift/$version/thrift-$version.tar.gz
+
+      - name: snappy
+        buildsystem: cmake-ninja
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=Release
+          - -DBUILD_SHARED_LIBS=ON
+          - -DSNAPPY_BUILD_TESTS=OFF
+          - -DSNAPPY_BUILD_BENCHMARKS=OFF
+        sources:
+          - type: archive
+            url: https://github.com/google/snappy/archive/1.3.1.tar.gz
+            sha256: 893f708a0bf4b5529d555ffcee390e940e932fcf90261f682604475a76cd0247
+            x-checker-data:
+              type: html
+              url: https://github.com/google/snappy/tags
+              version-pattern: /releases/tag/([0-9.]+)
+              url-template: https://github.com/google/snappy/archive/$version.tar.gz
+
+  - name: gdal
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_APPS=OFF
+      - -DBUILD_TESTING=OFF
+      - -DBUILD_PYTHON_BINDINGS=OFF
+      - -DBUILD_JAVA_BINDINGS=OFF
+      - -DBUILD_CSHARP_BINDINGS=OFF
+      - -DGDAL_USE_ARROW=ON
+      - -DGDAL_USE_PARQUET=ON
+      - -DGDAL_USE_CURL=ON
+      - -DGDAL_USE_EXPAT=ON
+      - -DGDAL_USE_GEOS=ON
+      - -DGDAL_USE_POSTGRESQL=ON
+      - -DGDAL_USE_SQLITE3=ON
+      - -DGDAL_USE_GEOTIFF_INTERNAL=ON
+      - -DOGR_ENABLE_DRIVER_PARQUET=ON
+    cleanup:
+      - /bin
+    sources:
+      - type: archive
+        url: https://download.osgeo.org/gdal/3.13.3/gdal-3.13.3.tar.xz
+        sha256: a3348c2102dd91962290007d7c293b467bb1b0cd89f086f24bb97b9b653a9804
+        x-checker-data:
+          type: anitya
+          project-id: 881
+          stable-only: true
+          url-template: https://download.osgeo.org/gdal/$version/gdal-$version.tar.xz
+
+  - name: ogr2postgis
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+    sources:
+      - type: git
+        url: https://github.com/mapcentia/ogr2postgis.git
+        tag: 1.0.0
+        commit: c0d6af8eb72cb2c800209cd41838dd0814afe272
+        x-checker-data:
+          type: git
+          tag-pattern: ^([0-9.]+)$
+      # To build the working tree instead of the tagged release, replace the
+      # git source above with:
+      #   - type: dir
+      #     path: ..
+      #     skip:
+      #       - build
+      #       - build-flatpak
+      #       - .flatpak-builder
