@@ -1,0 +1,119 @@
+id: io.github.chriexpe.Papo.BaseApp
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+branch: '26.08'
+
+modules:
+  - name: libyaml
+    buildsystem: autotools
+    build-options:
+      prefix: /app/ruby
+    config-opts:
+      - --disable-shared
+      - --with-pic
+    cleanup:
+      - /ruby
+    sources:
+      - type: archive
+        url: https://github.com/yaml/libyaml/releases/download/0.2.5/yaml-0.2.5.tar.gz
+        sha256: c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4
+
+  - name: ruby
+    buildsystem: autotools
+    build-options:
+      prefix: /app/ruby
+    license-files:
+      - BSDL
+      - COPYING
+      - COPYING.ja
+      - GPL
+      - LEGAL
+    config-opts:
+      - --disable-install-doc
+      - --disable-install-rdoc
+      - --disable-install-capi
+      - --with-libyaml-dir=/app/ruby
+    post-install:
+      - /app/ruby/bin/ruby -e 'require "psych"'
+    cleanup:
+      - /ruby
+    sources:
+      - type: archive
+        url: https://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.9.tar.xz
+        sha256: 4231c54072601a171faed1699f105985e9971c94cd382b78feb4eb44eec2dd1a
+
+  - name: woff2
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    post-install:
+      - test -s /app/lib/libwoff2dec.so
+    cleanup:
+      - /bin
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/google/woff2/archive/refs/tags/v1.0.2.tar.gz
+        sha256: add272bb09e6384a4833ffca4896350fdb16e0ca22df68c0384773c67a175594
+      - type: patch
+        path: woff2-cstdint.patch
+
+  - name: wpewebkit
+    buildsystem: cmake-ninja
+    build-options:
+      append-path: /app/ruby/bin
+      # Avoid 4 GiB debug relocations.
+      cflags: -g0
+      cxxflags: -g0
+      no-debuginfo: true
+    config-opts:
+      - -DPORT=WPE
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_WPE_PLATFORM=ON
+      - -DENABLE_WPE_PLATFORM_HEADLESS=ON
+      - -DENABLE_WPE_PLATFORM_DRM=OFF
+      - -DENABLE_WPE_PLATFORM_WAYLAND=OFF
+      - -DENABLE_WPE_LEGACY_API=OFF
+      - -DENABLE_BUBBLEWRAP_SANDBOX=OFF
+      - -DENABLE_DOCUMENTATION=OFF
+      - -DENABLE_INTROSPECTION=OFF
+      - -DENABLE_WEBDRIVER=OFF
+      - -DENABLE_GAMEPAD=OFF
+      - -DENABLE_SPELLCHECK=OFF
+      - -DENABLE_SPEECH_SYNTHESIS=OFF
+      - -DENABLE_MINIBROWSER=OFF
+      - -DENABLE_API_TESTS=OFF
+      - -DUSE_FLITE=OFF
+      - -DUSE_LIBBACKTRACE=OFF
+      - -DUSE_LIBHYPHEN=OFF
+      - -DUSE_SYSTEM_SYSPROF_CAPTURE=OFF
+      - -DUSE_SYSTEM_UNIFDEF=OFF
+    post-install:
+      - |
+        cd "$FLATPAK_BUILDER_BUILDDIR"
+        notices="$FLATPAK_DEST/share/licenses/$FLATPAK_ID/wpewebkit"
+        mkdir -p "$notices"
+        find Source -type f \
+          \( -name 'LICENSE*' -o -name 'COPYING*' -o -name AUTHORS -o -name NOTICE \) \
+          -exec cp --parents -t "$notices" {} +
+        test -s "$notices/Source/WebCore/LICENSE-APPLE"
+    cleanup:
+      - /share/wpe-webkit-2.0
+    sources:
+      - type: archive
+        url: https://wpewebkit.org/releases/wpewebkit-2.54.5.tar.xz
+        sha256: f9b8bad19d2873a5a433b2d69877319ad1d910cb10fce7d35e2ae8ac42f6f77c
+
+  - name: cleanup
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 cleanup-BaseApp.sh /app/cleanup-BaseApp.sh
+    sources:
+      - type: file
+        path: cleanup-BaseApp.sh
