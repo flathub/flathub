@@ -1,0 +1,47 @@
+app-id: com.sniffpup.SniffPup
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: sniffpup
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # SniffPup scans are reached over the network.
+  - --share=network
+  - --filesystem=xdg-download
+
+modules:
+  - name: sniffpup
+    buildsystem: simple
+    build-commands:
+      # Original launcher from the bundle (python entry point), kept executable.
+      - install -Dm755 usr/bin/sniffpup ${FLATPAK_DEST}/libexec/sniffpup
+      # Wrapper: the Flatpak Python does not search /app/lib/python3/dist-packages,
+      # so add it to PYTHONPATH and then run the original launcher.
+      - install -Dm755 sniffpup-wrapper.sh ${FLATPAK_DEST}/bin/sniffpup
+      # Python package (including data/)
+      - mkdir -p ${FLATPAK_DEST}/lib/python3/dist-packages
+      - cp -a usr/lib/python3/dist-packages/sniffpup ${FLATPAK_DEST}/lib/python3/dist-packages/
+      # Desktop integration
+      - install -Dm644 usr/share/applications/com.sniffpup.SniffPup.desktop
+        ${FLATPAK_DEST}/share/applications/com.sniffpup.SniffPup.desktop
+      - install -Dm644 usr/share/metainfo/com.sniffpup.SniffPup.metainfo.xml
+        ${FLATPAK_DEST}/share/metainfo/com.sniffpup.SniffPup.metainfo.xml
+      - mkdir -p ${FLATPAK_DEST}/share/icons
+      - cp -a usr/share/icons/hicolor ${FLATPAK_DEST}/share/icons/
+      # Flatpak export rejects icons larger than 512x512.
+      - rm -rf ${FLATPAK_DEST}/share/icons/hicolor/1024x1024
+      # License
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/com.sniffpup.SniffPup/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/sniffpup/sniffpup-releases/releases/download/v2.5.0/sniffpup-2.5.0-linux-bundle.tar.gz
+        sha256: b70a3211c1ada8af1f5f2d0fb160e1a9ffea0de55d6f9761d7a348de78e0c790
+      - type: script
+        dest-filename: sniffpup-wrapper.sh
+        commands:
+          - export PYTHONPATH="/app/lib/python3/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
+          - exec /app/libexec/sniffpup "$@"
