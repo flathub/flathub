@@ -1,0 +1,78 @@
+app-id: com.getlaunchpup.LaunchPup
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: launchpup
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Projects and exports may be saved anywhere in the user's home directory.
+  - --filesystem=home
+
+cleanup:
+  - /bin/pybind11-config
+  - /share/pybind11
+  - /lib/python*/site-packages/pybind11
+  - /lib/python*/site-packages/pybind11-*.dist-info
+  - /include
+  - /lib/pkgconfig
+  - /share/pkgconfig
+  - /share/man
+
+modules:
+  # Build dependency of Pillow 13 (only needed while building).
+  - name: python3-pybind11
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --no-deps --no-build-isolation
+        --prefix=${FLATPAK_DEST} .
+    sources:
+      - type: archive
+        url: https://files.pythonhosted.org/packages/d2/c1/72b9622fcb32ff98b054f724e213c7f70d6898baa714f4516288456ceaba/pybind11-2.13.6.tar.gz
+        sha256: ba6af10348c12b24e92fa086b39cfba0eff619b61ac77c406167d813b096d39a
+
+  # Optional dependency used by launchpup/imagetools.py; not shipped in the GNOME runtime.
+  - name: python3-pillow
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --no-deps --no-build-isolation
+        --prefix=${FLATPAK_DEST} .
+    sources:
+      - type: archive
+        url: https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz
+        sha256: cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510
+
+  - name: launchpup
+    buildsystem: simple
+    build-commands:
+      # Original launcher from the bundle (python entry point), kept executable.
+      - install -Dm755 usr/bin/launchpup ${FLATPAK_DEST}/libexec/launchpup
+      # Wrapper: the Flatpak Python does not search /app/lib/python3/dist-packages,
+      # so add it to PYTHONPATH and then run the original launcher.
+      - install -Dm755 launchpup-wrapper.sh ${FLATPAK_DEST}/bin/launchpup
+      # Python package (including data/)
+      - mkdir -p ${FLATPAK_DEST}/lib/python3/dist-packages
+      - cp -a usr/lib/python3/dist-packages/launchpup ${FLATPAK_DEST}/lib/python3/dist-packages/
+      # Desktop integration
+      - install -Dm644 usr/share/applications/com.getlaunchpup.LaunchPup.desktop
+        ${FLATPAK_DEST}/share/applications/com.getlaunchpup.LaunchPup.desktop
+      - install -Dm644 usr/share/metainfo/com.getlaunchpup.LaunchPup.metainfo.xml
+        ${FLATPAK_DEST}/share/metainfo/com.getlaunchpup.LaunchPup.metainfo.xml
+      - mkdir -p ${FLATPAK_DEST}/share/icons
+      - cp -a usr/share/icons/hicolor ${FLATPAK_DEST}/share/icons/
+      # Flatpak export rejects icons larger than 512x512.
+      - rm -rf ${FLATPAK_DEST}/share/icons/hicolor/1024x1024
+      # License
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/com.getlaunchpup.LaunchPup/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/sniffpup/launchpup-releases/releases/download/v2.5.0/launchpup-2.5.0-linux-bundle.tar.gz
+        sha256: 3fcb6865937f74e871aba0ebe2b2ec9b9e0603b351e8e46d3ace7a3ab031bdb0
+      - type: script
+        dest-filename: launchpup-wrapper.sh
+        commands:
+          - export PYTHONPATH="/app/lib/python3/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
+          - exec python3 /app/libexec/launchpup "$@"
