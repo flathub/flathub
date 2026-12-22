@@ -1,0 +1,47 @@
+app-id: com.getmarketpup.MarketPup
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: marketpup
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # The MarketPup portal is reached over the network; sign-in opens in the browser.
+  - --share=network
+  - --filesystem=xdg-download
+
+modules:
+  - name: marketpup
+    buildsystem: simple
+    build-commands:
+      # Original launcher from the bundle (python entry point), kept executable.
+      - install -Dm755 usr/bin/marketpup ${FLATPAK_DEST}/libexec/marketpup
+      # Wrapper: the Flatpak Python does not search /app/lib/python3/dist-packages,
+      # so add it to PYTHONPATH and then run the original launcher.
+      - install -Dm755 marketpup-wrapper.sh ${FLATPAK_DEST}/bin/marketpup
+      # Python package (including data/)
+      - mkdir -p ${FLATPAK_DEST}/lib/python3/dist-packages
+      - cp -a usr/lib/python3/dist-packages/marketpup ${FLATPAK_DEST}/lib/python3/dist-packages/
+      # Desktop integration
+      - install -Dm644 usr/share/applications/com.getmarketpup.MarketPup.desktop
+        ${FLATPAK_DEST}/share/applications/com.getmarketpup.MarketPup.desktop
+      - install -Dm644 usr/share/metainfo/com.getmarketpup.MarketPup.metainfo.xml
+        ${FLATPAK_DEST}/share/metainfo/com.getmarketpup.MarketPup.metainfo.xml
+      - mkdir -p ${FLATPAK_DEST}/share/icons
+      - cp -a usr/share/icons/hicolor ${FLATPAK_DEST}/share/icons/
+      # Flatpak export rejects icons larger than 512x512.
+      - rm -rf ${FLATPAK_DEST}/share/icons/hicolor/1024x1024
+      # License
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/com.getmarketpup.MarketPup/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/sniffpup/marketpup-releases/releases/download/v2.5.0/marketpup-2.5.0-linux-bundle.tar.gz
+        sha256: 09f897b4b2b12e5c0f65a581ac98a5ec4d5332a8cca807aa2b02a6c791e5cc10
+      - type: script
+        dest-filename: marketpup-wrapper.sh
+        commands:
+          - export PYTHONPATH="/app/lib/python3/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
+          - exec python3 /app/libexec/marketpup "$@"
