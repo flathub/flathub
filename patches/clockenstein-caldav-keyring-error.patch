@@ -1,0 +1,156 @@
+From 3467a8b6a4b7ce70d608da3e0167761ee7450cfa Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Sabri=20=C3=9Cnal?= <yakushabb@gmail.com>
+Date: Tue, 22 Dec 2026 13:14:59 +0300
+Subject: [PATCH] caldav: Explain when the password can't be stored
+
+When no keyring is available, connecting a CalDAV account failed with
+"Could not connect to the CalDAV server" and a raw D-Bus error, although
+the server had accepted the connection.
+
+Say that the password could not be saved, and ask the user to install a
+keyring if no password storage service was found.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ calendar/backends/caldav.py  | 20 ++++++++++++++++----
+ calendar/main_window.py      |  9 +++++++--
+ tests/test_caldav_backend.py | 28 +++++++++++++++++++++++++++-
+ 3 files changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/calendar/backends/caldav.py b/calendar/backends/caldav.py
+index 3eb773f..0389704 100644
+--- a/calendar/backends/caldav.py
++++ b/calendar/backends/caldav.py
+@@ -11,7 +11,7 @@ from urllib.parse import urlparse
+ 
+ import gi
+ gi.require_version("Secret", "1")
+-from gi.repository import Secret
++from gi.repository import Gio, GLib, Secret
+ from icalendar import Calendar, Event
+ from xapp.util import l10n
+ from backends.remote import RemoteBackend
+@@ -27,6 +27,10 @@ class CalDAVUnavailable(RuntimeError):
+     pass
+ 
+ 
++class CalDAVPasswordError(CalDAVUnavailable):
++    """The server accepted the password, but it could not be stored."""
++
++
+ class CalDAVBackend(RemoteBackend):
+     provider = "caldav"
+ 
+@@ -278,9 +282,17 @@ class CalDAVBackend(RemoteBackend):
+ 
+     @classmethod
+     def _store_password(cls, account_id, username, password):
+-        ok = Secret.password_store_sync(cls._get_password_schema(), {"account": account_id},
+-                                        Secret.COLLECTION_DEFAULT,
+-                                        _("Calendar CalDAV password for %s") % username, password, None)
++        try:
++            ok = Secret.password_store_sync(cls._get_password_schema(), {"account": account_id},
++                                            Secret.COLLECTION_DEFAULT,
++                                            _("Calendar CalDAV password for %s") % username, password, None)
++        except GLib.Error as exc:
++            if exc.matches(Gio.dbus_error_quark(), Gio.DBusError.SERVICE_UNKNOWN):
++                raise CalDAVPasswordError(
++                    _("No password storage service was found. Please install and enable "
++                      "a keyring, such as GNOME Keyring or KWallet.")
++                ) from exc
++            raise CalDAVPasswordError(exc.message) from exc
+         if not ok:
+             raise CalDAVUnavailable(_("Could not save the password in the keyring"))
+ 
+diff --git a/calendar/main_window.py b/calendar/main_window.py
+index f5fc97c..46f284a 100644
+--- a/calendar/main_window.py
++++ b/calendar/main_window.py
+@@ -11,6 +11,7 @@ _ = l10n("clockenstein")
+ 
+ from event_dialog import EventDialog
+ from preferences import PreferencesDialog
++from backends.caldav import CalDAVPasswordError
+ from backends.google import LIMITED_RANGE, NORMAL_RANGE, RESTRICTED_RANGE
+ from clockenstein import (AGENT_BUS_NAME, BUS_INTERFACE, BUS_NAME, BUS_PATH,
+                           DEFAULT_COLOR, SETTINGS_SCHEMA)
+@@ -1052,7 +1053,7 @@ class MainWindow(Gtk.Window):
+         return False
+ 
+     @run_idle
+-    def _caldav_connection_failed(self, error):
++    def _caldav_connection_failed(self, error, title=None):
+         self._set_refreshing(False)
+         self._set_status(error)
+         dialog = Gtk.MessageDialog(
+@@ -1060,7 +1061,7 @@ class MainWindow(Gtk.Window):
+             modal=True,
+             message_type=Gtk.MessageType.ERROR,
+             buttons=Gtk.ButtonsType.CLOSE,
+-            text=_("Could not connect to the CalDAV server"),
++            text=title or _("Could not connect to the CalDAV server"),
+         )
+         dialog.format_secondary_text(error)
+         dialog.run()
+@@ -1101,6 +1102,10 @@ class MainWindow(Gtk.Window):
+             account_id = self.store.caldav.connect(
+                 url, username, password, self._connection_progress
+             )
++        except CalDAVPasswordError as exc:
++            self._caldav_connection_failed(
++                str(exc), _("Could not save the password in the keyring"))
++            return
+         except Exception as exc:
+             self._caldav_connection_failed(str(exc))
+             return
+diff --git a/tests/test_caldav_backend.py b/tests/test_caldav_backend.py
+index 593b979..fd316f0 100644
+--- a/tests/test_caldav_backend.py
++++ b/tests/test_caldav_backend.py
+@@ -8,9 +8,11 @@ from zoneinfo import ZoneInfo
+ 
+ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "calendar"))
+ from unittest.mock import patch
++from gi.repository import Gio, GLib
+ from icalendar import Event
+ 
+-from backends.caldav import CalDAVBackend, CalDAVUnavailable, _get_event_ical
++from backends.caldav import (CalDAVBackend, CalDAVPasswordError, CalDAVUnavailable,
++                             _get_event_ical)
+ from store import _component_to_dict
+ 
+ 
+@@ -68,6 +70,30 @@ class CalDAVBackendTests(unittest.TestCase):
+             self.assertEqual(json.loads(saved)[0]["username"], "me")
+             store_password.assert_called_once_with(account_id, "me", "secret")
+ 
++    def _connect_with_password_error(self, error):
++        with tempfile.TemporaryDirectory() as directory:
++            backend = CalDAVBackend(Path(directory), UTC)
++            with patch.object(backend, "_open", return_value=(object(), [])), \
++                    patch("backends.caldav.Secret.password_store_sync", side_effect=error):
++                with self.assertRaises(CalDAVPasswordError) as context:
++                    backend.connect("https://dav.example.test/", "me", "secret")
++            self.assertEqual(backend.database.get_accounts("caldav"), [])
++        return str(context.exception)
++
++    def test_missing_keyring_is_explained(self):
++        """Without a password storage service, the user is told to install a keyring."""
++        error = GLib.Error.new_literal(
++            Gio.dbus_error_quark(), "ServiceUnknown", Gio.DBusError.SERVICE_UNKNOWN)
++        message = self._connect_with_password_error(error)
++        self.assertIn("KWallet", message)
++        self.assertNotIn("ServiceUnknown", message)
++
++    def test_other_keyring_errors_are_reported(self):
++        """Other storage errors keep their own message."""
++        error = GLib.Error.new_literal(
++            Gio.dbus_error_quark(), "Prompt dismissed", Gio.DBusError.FAILED)
++        self.assertEqual(self._connect_with_password_error(error), "Prompt dismissed")
++
+     def test_cached_event_is_read_only_while_offline(self):
+         """CalDAV cache entries remain visible but cannot be edited offline."""
+         with tempfile.TemporaryDirectory() as directory:
+-- 
+2.56.1
+
