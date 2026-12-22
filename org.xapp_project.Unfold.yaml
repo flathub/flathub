@@ -1,0 +1,101 @@
+app-id: org.xapp_project.Unfold
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: unfold
+rename-desktop-file: org.x.unfold.desktop
+rename-icon: unfold
+copy-icon: true
+finish-args:
+  - --socket=wayland
+  - --socket-if=x11:!has-wayland
+  - --share-if=ipc:!has-wayland
+  - --device=dri
+  # Does not support portals
+  - --filesystem=home
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/gir-1.0
+  - /share/glade
+  - /share/man
+  - /share/nemo
+  - '*.la'
+  - '*.a'
+modules:
+  # Common libraries for Xapp Project
+  - libxapp.yaml
+
+  # Required by: Unfold.
+  - python3-setproctitle.yaml
+
+  # Required by: Unfold.
+  # Copied from: https://github.com/flathub/com.github.Matoking.protontricks/blob/master/com.github.Matoking.protontricks.yml#L261
+  - name: 7zip
+    buildsystem: simple
+    subdir: CPP/7zip/Bundles/Alone2
+    build-commands:
+      - make -j $FLATPAK_BUILDER_N_JOBS -f makefile.gcc
+      - install -D ./_o/7zz -t /app/bin
+      - ln -s /app/bin/7zz /app/bin/7za
+      - ln -s /app/bin/7zz /app/bin/7z
+    sources:
+      - type: git
+        url: https://github.com/ip7z/7zip.git
+        tag: '26.06'
+        commit: d3296e39e1f1f92c7b41c0c3848e65640428d42d
+        x-checker-data:
+          type: git
+          tag-pattern: ^([\d.]+)$
+      - type: patch
+        path: patches/7zip-fix.patch
+
+      # Fix the missing license files
+      - type: file
+        url: https://raw.githubusercontent.com/ip7z/7zip/refs/heads/main/DOC/copying.txt
+        sha256: dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551
+        dest-filename: COPYING
+      - type: file
+        url: https://raw.githubusercontent.com/ip7z/7zip/refs/heads/main/DOC/License.txt
+        sha256: dac8389b6bc39339537bc351772106afe7951cb242cdf03e855b67c3a683deb1
+        dest-filename: LICENSE
+
+  # Required by: Unfold. Allow extracting RAR files.
+  # Copied from: https://github.com/flathub/com.github.Matoking.protontricks/blob/master/com.github.Matoking.protontricks.yml#L292
+  - name: unrar-free
+    post-install:
+      - ln -s /app/bin/unrar-free /app/bin/unrar
+    sources:
+      - type: archive
+        url: https://gitlab.com/bgermann/unrar-free/-/archive/0.8.0/unrar-free-0.8.0.tar.gz
+        sha256: 19f513befd444343d98f404edfee2fef9ca72648c52cd0dd87cf5e9d6adb1c4f
+        x-checker-data:
+          type: anitya
+          project-id: 243110
+          url-template: https://gitlab.com/bgermann/unrar-free/-/archive/$version/unrar-free-$version.tar.gz
+      - type: script
+        dest-filename: autogen.sh
+        commands:
+          - autoreconf -vfi
+
+  - name: unfold
+    buildsystem: meson
+    post-install:
+      - install -Dm644 ../org.xapp_project.Unfold.metainfo.xml -t /app/share/metainfo/
+    license-files:
+      - LICENSES/GPL-3.0-or-later.txt
+    sources:
+      - type: git
+        url: https://github.com/xapp-project/unfold.git
+        tag: 1.0.8
+        commit: 14bb906685f6060b118de869f523182cabe1aab3
+        x-checker-data:
+          is-main-source: true
+          type: git
+          tag-pattern: 'semantic'
+
+      - type: patch
+        path: patches/unfold-locale-dir.patch
+
+      - type: file
+        path: org.xapp_project.Unfold.metainfo.xml
