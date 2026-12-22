@@ -1,0 +1,58 @@
+app-id: org.wingdrive.WingDrive
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: WingDrive
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # A file manager browses, copies and trashes files anywhere the user can.
+  - --filesystem=host
+  # Removable drives and network mounts.
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.gtk.vfs.*
+  - --filesystem=xdg-run/gvfsd
+modules:
+  # The tray icon loads libayatana-appindicator at run time.
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+
+  - name: wingdrive
+    buildsystem: simple
+    sources:
+      - type: file
+        url: https://github.com/bernardopg/wingdrive/releases/download/v3.16.1/WingDrive-3.16.1-amd64.deb
+        sha256: 369e5ec0d557f0f89bc19a15a0c5438b8b98f8a30a7e9ed900c2f956c7f2917d
+        dest-filename: WingDrive.deb
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/bernardopg/wingdrive/releases/latest
+          version-query: .tag_name | ltrimstr("v")
+          url-query: .assets[] | select(.name | endswith("-amd64.deb")) | .browser_download_url
+      - type: file
+        path: org.wingdrive.WingDrive.metainfo.xml
+    build-commands:
+      - ar x WingDrive.deb
+      - mkdir deb && tar -xf data.tar.* -C deb
+      # The binaries carry RUNPATH $ORIGIN/../lib/wingdrive, so /app keeps the
+      # Debian layout: /app/bin next to /app/lib/wingdrive.
+      - install -Dm755 -t /app/bin deb/usr/bin/WingDrive deb/usr/bin/wing-daemon deb/usr/bin/wing
+      - cp -a deb/usr/lib/wingdrive /app/lib/wingdrive
+      - cp -a deb/usr/lib/WingDrive /app/lib/WingDrive
+      # Exported files carry the app ID in their names.
+      - >-
+        sed -e 's/^Icon=WingDrive$/Icon=org.wingdrive.WingDrive/'
+        deb/usr/share/applications/WingDrive.desktop > org.wingdrive.WingDrive.desktop
+      - install -Dm644 -t /app/share/applications org.wingdrive.WingDrive.desktop
+      - |
+        for icon in deb/usr/share/icons/hicolor/*/apps/WingDrive.*; do
+          size=$(basename "$(dirname "$(dirname "$icon")")")
+          install -Dm644 "$icon" "/app/share/icons/hicolor/$size/apps/org.wingdrive.WingDrive.${icon##*.}"
+        done
+      - install -Dm644 -t /app/share/metainfo org.wingdrive.WingDrive.metainfo.xml
