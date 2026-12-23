@@ -1,0 +1,151 @@
+id: com.selectpdf.Editor
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: selectpdf-editor
+separate-locales: false
+
+finish-args:
+  # Avalonia draws through X11 (XWayland on a Wayland desktop), with the GPU when it can (--device=all below has it).
+  - --share=ipc
+  - --socket=x11
+  # Licensing, the web page converter's Chromium and Tesseract's languages are downloads; web pages to convert.
+  - --share=network
+  # PDFs open from anywhere in the home folder, and are saved beside themselves (a copy, then replaced); other places come
+  # through the file chooser's portal.
+  - --filesystem=home
+  # Printing goes to the system's CUPS, given the PDF itself.
+  - --socket=cups
+  # Smart cards and USB tokens: the system's pcscd, through the bundled OpenSC.
+  - --socket=pcsc
+  # Scanners: USB ones through libusb (SANE opens the USB device itself), network ones found through Avahi.
+  - --device=all
+  - --system-talk-name=org.freedesktop.Avahi
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+  - '*.la'
+  - '*.a'
+
+modules:
+  # pcsc-lite's client library only: pcscd is the system's, reached through --socket=pcsc.
+  - name: pcsc-lite
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Dlibsystemd=false
+      - -Dlibudev=false
+      - -Dlibusb=false
+      - -Dpolkit=false
+      - -Dusb=false
+      - -Dserial=false
+    sources:
+      - type: archive
+        url: https://pcsclite.apdu.fr/files/pcsc-lite-2.5.5.tar.xz
+        sha256: 388142b5908763afacbe8fff25f50f025c30a45697e1314e0a113f2e7e6eee4d
+    post-install:
+      - rm -f /app/sbin/pcscd /app/bin/pcsc-spy
+    cleanup:
+      - /sbin
+      - /lib/systemd
+
+  # /app/lib/opensc-pkcs11.so: the app uses it without being added (PdfEditor.Ui/Editing/DigitalIds.BundledModules).
+  - name: opensc
+    config-opts:
+      - --disable-doc
+      - --disable-man
+      - --disable-notify
+      - --disable-tests
+      - --disable-strict
+      - --disable-static
+      - --enable-pcsc
+      - --with-pcsc-provider=libpcsclite.so.1
+      - PCSC_CFLAGS=-I/app/include/PCSC
+      - PCSC_LIBS=-L/app/lib -lpcsclite
+    make-install-args:
+      - p11kitdir=/app/share/p11-kit/modules
+    sources:
+      - type: archive
+        url: https://github.com/OpenSC/OpenSC/releases/download/0.27.1/opensc-0.27.1.tar.gz
+        sha256: 976f4a23eaf3397a1a2c3a7aac80bf971a8c3d829c9a79f06145bfaeeae5eca7
+    cleanup:
+      - /bin
+      - /share/p11-kit
+      - /share/bash-completion
+      - /share/applications
+      - /etc/xdg
+
+  # CUPS's lp and lpstat (the runtime has the library, not the commands), talking to the system's cupsd.
+  - name: cups-client
+    buildsystem: simple
+    build-commands:
+      - ./configure --prefix=/app --sysconfdir=/app/etc --localstatedir=/var --disable-systemd --disable-pam --disable-dbus
+        --without-rcdir --without-languages --disable-gssapi --with-tls=gnutls
+      - make -C cups libs
+      - make -C systemv lp lpstat cancel
+      - install -Dm755 systemv/lp systemv/lpstat systemv/cancel -t /app/bin
+      - install -Dm755 cups/libcups.so.2 -t /app/lib
+    sources:
+      - type: archive
+        url: https://github.com/OpenPrinting/cups/releases/download/v2.4.21/cups-2.4.21-source.tar.gz
+        sha256: 7ec48cf2a818266a31f8c38cb4c986c689f7776605de83b352a55e7281bea70f
+
+  # SANE's scanimage, the app's scanning backend on Linux (PdfEditor.Ui/Platform/ScanDevices.cs).
+  - name: sane-backends
+    config-opts:
+      - --sysconfdir=/app/etc
+      - --localstatedir=/var
+      - --disable-locking
+      - --without-systemd
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://gitlab.com/-/project/429008/uploads/843c156420e211859e974f78f64c3ea3/sane-backends-1.4.0.tar.gz
+        sha256: f99205c903dfe2fb8990f0c531232c9a00ec9c2c66ac7cb0ce50b4af9f407a72
+    cleanup:
+      - /sbin
+      - /bin/sane-find-scanner
+      - /bin/gamma4scanimage
+      - /bin/umax_pp
+      - /share/sane
+      - /lib/udev
+
+  # Network scanners (eSCL and WSD: most scanners and printers of the last ten years), found through Avahi.
+  - name: sane-airscan
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+    sources:
+      - type: archive
+        url: https://github.com/alexpevzner/sane-airscan/archive/refs/tags/0.99.38.tar.gz
+        sha256: 1e5b3b8373141caa37bf42fe74ae1950de3ff15c84966d8a415485d334ba5507
+
+  - name: selectpdf-editor
+    buildsystem: simple
+    build-commands:
+      - ar x editor.deb
+      - tar xf data.tar.*
+      - cp -a opt/selectpdf-editor /app/lib/selectpdf-editor
+      - install -Dm755 selectpdf-editor.sh /app/bin/selectpdf-editor
+      - install -Dm644 com.selectpdf.Editor.desktop -t /app/share/applications
+      - install -Dm644 com.selectpdf.Editor.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 com.selectpdf.Editor.png -t /app/share/icons/hicolor/256x256/apps
+      - install -Dm644 usr/share/doc/selectpdf-editor/Terms.txt /app/share/licenses/com.selectpdf.Editor/Terms.txt
+    sources:
+      - type: file
+        url: https://files.selectpdf-cdn.com/editor/download/SelectPdf-PDF-Editor-Linux-x64-0.9.15.deb
+        sha256: 7b163c1bd4a8c4150e211192b173722dbbab88570d7955773f161197149f085a
+        dest-filename: editor.deb
+        only-arches:
+          - x86_64
+      - type: file
+        path: selectpdf-editor.sh
+      - type: file
+        path: com.selectpdf.Editor.desktop
+      - type: file
+        path: com.selectpdf.Editor.metainfo.xml
+      - type: file
+        path: com.selectpdf.Editor.png
