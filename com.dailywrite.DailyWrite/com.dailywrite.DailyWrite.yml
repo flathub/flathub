@@ -1,0 +1,99 @@
+app-id: com.dailywrite.DailyWrite
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: dailywrite
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=xdg-config/autostart:create
+  - --share=network
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+modules:
+  - name: hunspell
+    buildsystem: simple
+    build-options:
+      cflags: -O1 -g0
+      cxxflags: -O1 -g0
+    build-commands:
+      - ./configure --prefix=/app --disable-static --disable-nls
+      - make -C src/hunspell -j${FLATPAK_BUILDER_N_JOBS:-4}
+      - make -C src/hunspell install
+      - install -Dm644 hunspell.pc /app/lib/pkgconfig/hunspell.pc
+    sources:
+      - type: archive
+        url: https://github.com/hunspell/hunspell/releases/download/v1.7.2/hunspell-1.7.2.tar.gz
+        sha256: 11ddfa39afe28c28539fe65fc4f1592d410c1e9b6dd7d8a91ca25d85e9ec65b8
+  - name: enchant
+    buildsystem: simple
+    build-options:
+      cflags: -O1 -g0
+      cxxflags: -O1 -g0
+      env:
+        PKG_CONFIG_PATH: /app/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig
+    build-commands:
+      - ./configure --prefix=/app --with-hunspell --without-aspell --without-nuspell --without-hspell --without-voikko --disable-static --disable-gcc-warnings
+      - make -C libgnu -j${FLATPAK_BUILDER_N_JOBS:-4}
+      - make -C lib -j${FLATPAK_BUILDER_N_JOBS:-4}
+      - make -C providers -j${FLATPAK_BUILDER_N_JOBS:-4}
+      - make -C lib install
+      - make -C providers install
+      - install -Dm644 enchant-2.pc /app/lib/pkgconfig/enchant-2.pc
+    sources:
+      - type: archive
+        url: https://github.com/AbiWord/enchant/releases/download/v2.8.2/enchant-2.8.2.tar.gz
+        sha256: 8f19535adb5577b83b00e02f330fe9b9eb40dd21f19e2899636fc4d3a7696375
+  - name: dailywrite
+    buildsystem: simple
+    build-commands:
+      - pip3 install --prefix=/app --no-index --find-links . PyQt6 PyQt6-Qt6 PyQt6-sip pyenchant python-docx lxml typing_extensions
+      - mkdir -p /app/lib/python3.13/site-packages
+      - cp -r dailywrite /app/lib/python3.13/site-packages/
+      - mkdir -p /app/share/hunspell /app/share/enchant/hunspell
+      - install -Dm644 packaging/hunspell/*.aff /app/share/hunspell/
+      - install -Dm644 packaging/hunspell/*.dic /app/share/hunspell/
+      - install -Dm644 packaging/hunspell/*.aff /app/share/enchant/hunspell/
+      - install -Dm644 packaging/hunspell/*.dic /app/share/enchant/hunspell/
+      - mkdir -p /app/bin
+      - |
+        cat > /app/bin/dailywrite <<'EOF'
+        #!/bin/sh
+        export PYTHONPATH=/app/lib/python3.13/site-packages:${PYTHONPATH}
+        export LD_LIBRARY_PATH=/app/lib:${LD_LIBRARY_PATH}
+        export XDG_DATA_DIRS=/app/share:${XDG_DATA_DIRS}
+        export ENCHANT_CONFIG_DIR=/app/share
+        export DICPATH=/app/share/hunspell:${DICPATH}
+        exec python3 -m dailywrite "$@"
+        EOF
+      - chmod +x /app/bin/dailywrite
+      - install -Dm644 packaging/flatpak/com.dailywrite.DailyWrite.desktop /app/share/applications/com.dailywrite.DailyWrite.desktop
+      - install -Dm644 packaging/dailywrite.svg /app/share/icons/hicolor/scalable/apps/com.dailywrite.DailyWrite.svg
+      - install -Dm644 packaging/flatpak/com.dailywrite.DailyWrite.metainfo.xml /app/share/metainfo/com.dailywrite.DailyWrite.metainfo.xml
+    sources:
+      - type: git
+        url: https://github.com/jakow666/dailywrite.git
+        tag: v0.1.2
+      - type: file
+        url: https://files.pythonhosted.org/packages/c7/8d/7e47610317a4efb27792a16872ff46315c13ca8129cc8cdd16b113bcfe4b/pyqt6-6.12.2-cp310-abi3-manylinux_2_34_x86_64.whl
+        sha256: aa4248c59ce457e597cc78efcbd2c16eafa072c875c865acda21de590548a03a
+      - type: file
+        url: https://files.pythonhosted.org/packages/f7/eb/4540b5d63a68629b62acb02c4163becdd8d41dca6784fa0fc7feffec6ca5/pyqt6_qt6-6.12.1-py3-none-manylinux_2_34_x86_64.whl
+        sha256: 33208952342131e0477a461e31c654b679fa71b2b32af96422587ed0ea3e47ca
+      - type: file
+        url: https://files.pythonhosted.org/packages/f5/35/4aa57564e43b4bfb7ee869f4351fe666358e408f2518c1ab4bb651cdf7e6/pyqt6_sip-13.13.2-cp313-cp313-manylinux1_x86_64.manylinux_2_5_x86_64.whl
+        sha256: 1adf95358811549233140c56c80c63150df03b334360007b03809a60e4df8e18
+      - type: file
+        url: https://files.pythonhosted.org/packages/38/b0/35926bad6885fb7bc24aa7e1b45e6d86540c6c57ee4abc4fed1ef58d4ec0/pyenchant-3.3.0-py3-none-any.whl
+        sha256: 3da00b1d01314d85aac733bb997415d7a3e875666dc81735ddcf320aa36b7a70
+      - type: file
+        url: https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl
+        sha256: 3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7
+      - type: file
+        url: https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl
+        sha256: 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+      - type: file
+        url: https://files.pythonhosted.org/packages/88/41/0d91bfe45f8a2c6895a2e9e62d9f90b33191d43d1a68b2bdae310e662d58/lxml-6.2.1-cp313-cp313-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl
+        sha256: 81307344fdc473cb0755f9162dde016dee27eb33de29066b87c35a2c4b6cc169
