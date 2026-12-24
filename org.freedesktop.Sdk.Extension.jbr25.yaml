@@ -1,0 +1,77 @@
+id: org.freedesktop.Sdk.Extension.jbr25
+branch: '26.08'
+runtime: org.freedesktop.Sdk
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+build-extension: true
+separate-locales: false
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.openjdk25
+
+build-options:
+  prefix: /usr/lib/sdk/jbr25
+  no-debuginfo: true
+  strip: true
+
+modules:
+  - name: jbr25
+    buildsystem: simple
+    build-commands:
+      - |
+        bash configure \
+          --with-boot-jdk=/usr/lib/sdk/openjdk25/jvm/openjdk-25 \
+          --with-vendor-name=Flathub \
+          --with-version-pre= \
+          --with-version-opt=b635.117 \
+          --with-vulkan \
+          --with-native-debug-symbols=none \
+          --with-zlib=system \
+          --with-libjpeg=system \
+          --with-giflib=system \
+          --with-libpng=system \
+          --with-lcms=system \
+          --with-harfbuzz=system \
+          --with-stdc++lib=dynamic \
+          --disable-warnings-as-errors \
+          --disable-javac-server
+      - make JOBS="${FLATPAK_BUILDER_N_JOBS}" images
+      - mkdir -p "$FLATPAK_DEST/jvm" "$FLATPAK_DEST/bin"
+      - cp -a build/linux-*-server-release/images/jdk "$FLATPAK_DEST/jvm/jbr-25"
+      - ln -sr "$FLATPAK_DEST"/jvm/jbr-25/bin/* "$FLATPAK_DEST/bin/"
+      - install -Dm644 "$FLATPAK_ID.metainfo.xml" -t "$FLATPAK_DEST/share/metainfo"
+    sources:
+      - type: archive
+        url: https://github.com/JetBrains/JetBrainsRuntime/archive/refs/tags/jbr-release-25.0.5.1b635.117.tar.gz
+        sha256: 81a3cc960fa134f3abc488280a769473a2f49186bcafa597a9f5aaefd4e69a89
+      - type: patch
+        paths:
+          - patches/0001-Allow-ccache-to-be-handled-by-GCC-wrappers.patch
+          - patches/0002-FORBID_C_FUNCTION-needs-exception-spec-consistent-wi.patch
+      - type: file
+        path: org.freedesktop.Sdk.Extension.jbr25.metainfo.xml
+
+  - name: scripts
+    buildsystem: simple
+    build-commands:
+      - install -m755 install.sh installjdk.sh enable.sh "$FLATPAK_DEST/"
+    sources:
+      - type: script
+        dest-filename: install.sh
+        commands:
+          - set -eu
+          - cd /usr/lib/sdk/jbr25/jvm/jbr-25
+          - mkdir -p /app/jre/bin
+          - cp -a conf legal lib release /app/jre/
+          - rm -f /app/jre/lib/src.zip /app/jre/lib/ct.sym
+          - cp -a bin/java bin/keytool bin/rmiregistry /app/jre/bin/
+      - type: script
+        dest-filename: installjdk.sh
+        commands:
+          - set -eu
+          - mkdir -p /app/jdk
+          - cp -a /usr/lib/sdk/jbr25/jvm/jbr-25/. /app/jdk/
+      - type: script
+        dest-filename: enable.sh
+        commands:
+          - export JAVA_HOME=/usr/lib/sdk/jbr25/jvm/jbr-25
+          - export PATH="$JAVA_HOME/bin:$PATH"
