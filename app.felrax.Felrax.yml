@@ -1,0 +1,54 @@
+app-id: app.felrax.Felrax
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+command: felrax
+
+finish-args:
+  # gpu, camera (video streaming), serial GNSS (GPS location)
+  - --device=all
+  - --share=ipc
+  # map tiles (tcp only), udp/tcp connections - Felrax server, TAK server, plugins
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  # felrax uses secrets to retrieve the profile encryption key using the system keyring
+  # https://github.com/Somepub/felrax/blob/0.1.0/crates/felrax-core/src/platform/secure_storage/linux.rs
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  - name: felrax
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
+      env:
+        CARGO_HOME: /run/build/felrax/cargo
+        CARGO_NET_OFFLINE: "true"
+        CARGO_INCREMENTAL: "0"
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+        PROTOC: /run/build/felrax/protoc/protoc
+        PROTOC_INCLUDE: /run/build/felrax/protoc
+    build-commands:
+      - cargo build --frozen --release --package felrax-desktop
+      - install -Dm755 target/release/felrax-desktop /app/bin/felrax
+      - install -Dm644 desktop/packaging/linux/felrax.desktop /app/share/applications/app.felrax.Felrax.desktop
+      - install -Dm644 desktop/packaging/linux/app.felrax.Felrax.metainfo.xml /app/share/metainfo/app.felrax.Felrax.metainfo.xml
+      - install -Dm644 crates/felrax-core/assets/imgs/felrax-logo.png /app/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png
+      - install -Dm644 -t /app/share/licenses/app.felrax.Felrax LICENSE THIRD_PARTY_NOTICES.md
+      - install -Dm644 -t /app/share/licenses/app.felrax.Felrax/third_party_licenses third_party_licenses/*.txt
+    sources:
+      - type: git
+        url: https://github.com/Somepub/felrax.git
+        tag: 0.1.0
+        commit: 7426b58368467acbed91f4dac684b1f4c67d5572
+      - type: archive
+        only-arches: [x86_64]
+        url: https://github.com/protocolbuffers/protobuf/releases/download/v36.1/protoc-36.1-linux-x86_64.zip
+        sha256: c4bc672d9d49214dc8cafdceadf4df92182d6ca8e3ec65a56b2d7de5602669b4
+        dest: protoc
+      - cargo-sources.json
