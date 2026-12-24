@@ -1,0 +1,89 @@
+# Finishes flathubbot's update PRs. The external data checker bumps the tag
+# and commit, but each release can change Cargo.lock and pnpm-lock.yaml, so
+# cargo-sources.json and node-sources.json have to be regenerated with it.
+name: Update
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+env:
+  MANIFEST: io.github.asulwer.rquickshare.yml
+  BUILDER_TOOLS_REV: 9d86d336a39b9af38b86f114b6ce5820fe260f91
+
+jobs:
+  update:
+    # flathubbot pushes its branches to this repo, so the token can push back
+    # to them. Our own pushes use GITHUB_TOKEN, which doesn't trigger another
+    # run.
+    if: >-
+      github.event.pull_request.user.login == 'flathubbot' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+
+      - name: Read the tag and commit
+        id: release
+        run: |
+          echo "tag=$(sed -n 's/^ *tag: //p' "$MANIFEST")" >> "$GITHUB_OUTPUT"
+          echo "commit=$(sed -n 's/^ *commit: //p' "$MANIFEST")" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the release's lockfiles and package.json
+        env:
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/upstream"
+          for f in Cargo.lock app/main/pnpm-lock.yaml app/main/package.json; do
+            curl -fsSL -o "$RUNNER_TEMP/upstream/$(basename "$f")" \
+              "https://raw.githubusercontent.com/asulwer/rquickshare/${COMMIT}/${f}"
+          done
+
+      - name: Match pnpm to packageManager
+        run: |
+          want=$(jq -r '.packageManager | sub("^pnpm@"; "") | sub("\\+.*$"; "")' \
+            "$RUNNER_TEMP/upstream/package.json")
+          have=$(sed -n 's|.*/exe\.linux-x64-\(.*\)\.tgz$|\1|p' "$MANIFEST")
+          [ "$want" = "$have" ] && exit 0
+          for arch in x64 arm64; do
+            old_url="https://registry.npmjs.org/@pnpm/exe.linux-${arch}/-/exe.linux-${arch}-${have}.tgz"
+            new_url="https://registry.npmjs.org/@pnpm/exe.linux-${arch}/-/exe.linux-${arch}-${want}.tgz"
+            old_sha=$(grep -A1 -F "$old_url" "$MANIFEST" | sed -n 's/^ *sha256: //p')
+            new_sha=$(curl -fsSL "$new_url" | sha256sum | cut -d' ' -f1)
+            sed -i -e "s|${old_url}|${new_url}|" -e "s|${old_sha}|${new_sha}|" "$MANIFEST"
+          done
+
+      - name: Generate cargo-sources.json
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/flatpak-cargo-generator.py" \
+            "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/${BUILDER_TOOLS_REV}/cargo/flatpak-cargo-generator.py"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q 'aiohttp<4' 'PyYAML<7' 'tomlkit<1'
+          "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/flatpak-cargo-generator.py" \
+            "$RUNNER_TEMP/upstream/Cargo.lock" -o cargo-sources.json
+
+      - name: Generate node-sources.json
+        run: |
+          pipx run --spec "git+https://github.com/flatpak/flatpak-builder-tools.git@${BUILDER_TOOLS_REV}#subdirectory=node" \
+            flatpak-node-generator pnpm "$RUNNER_TEMP/upstream/pnpm-lock.yaml" \
+            --pnpm-store-version v11 -o node-sources.json
+
+      - name: Push to the PR branch
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git add "$MANIFEST" cargo-sources.json node-sources.json
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Regenerate the sources for ${TAG}"
+          git push
