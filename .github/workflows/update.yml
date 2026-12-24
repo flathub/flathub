@@ -1,21 +1,15 @@
-# Opens a PR for each new rquickshare release. Each release can change
-# Cargo.lock and pnpm-lock.yaml, so cargo-sources.json and node-sources.json
-# have to be regenerated with the tag, which the global external data checker
-# doesn't do (disabled in flathub.json).
+# Finishes flathubbot's update PRs. The external data checker bumps the tag
+# and commit, but each release can change Cargo.lock and pnpm-lock.yaml, so
+# cargo-sources.json and node-sources.json have to be regenerated with it.
 name: Update
 
 on:
-  schedule:
-    - cron: '0 6 * * 1'
-  workflow_dispatch:
-    inputs:
-      regenerate:
-        description: Regenerate the sources for the current tag
-        type: boolean
-        default: false
+  pull_request:
+    types: [opened, synchronize]
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.head_ref }}
+  cancel-in-progress: true
 
 env:
   MANIFEST: io.github.asulwer.rquickshare.yml
@@ -23,47 +17,28 @@ env:
 
 jobs:
   update:
-    if: github.repository_owner == 'flathub'
+    # flathubbot pushes its branches to this repo, so the token can push back
+    # to them. Our own pushes use GITHUB_TOKEN, which doesn't trigger another
+    # run.
+    if: >-
+      github.event.pull_request.user.login == 'flathubbot' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Update the tag and commit
-        uses: docker://ghcr.io/flathub/flatpak-external-data-checker:latest
         with:
-          args: --update --edit-only ${{ env.MANIFEST }}
+          ref: ${{ github.head_ref }}
 
-      - name: Check for a new release
+      - name: Read the tag and commit
         id: release
-        env:
-          REGENERATE: ${{ inputs.regenerate }}
         run: |
-          if git diff --quiet -- "$MANIFEST" && [ "$REGENERATE" != true ]; then
-            echo "No new release."
-            exit 0
-          fi
           echo "tag=$(sed -n 's/^ *tag: //p' "$MANIFEST")" >> "$GITHUB_OUTPUT"
           echo "commit=$(sed -n 's/^ *commit: //p' "$MANIFEST")" >> "$GITHUB_OUTPUT"
 
-      - name: Set the version bump.mjs stamps
-        if: steps.release.outputs.commit
-        env:
-          TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          version=$(sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)\.\([0-9]*\)$/\1+\2/p' <<< "$TAG")
-          if [ -z "$version" ]; then
-            echo "::error::tag ${TAG} is not v<major>.<YY>.<DDD>.<build>"
-            exit 1
-          fi
-          sed -i "s|node scripts/bump.mjs [^ ]*$|node scripts/bump.mjs ${version}|" "$MANIFEST"
-          grep -qF "node scripts/bump.mjs ${version}" "$MANIFEST"
-
       - name: Fetch the release's lockfiles and package.json
-        if: steps.release.outputs.commit
         env:
           COMMIT: ${{ steps.release.outputs.commit }}
         run: |
@@ -74,7 +49,6 @@ jobs:
           done
 
       - name: Match pnpm to packageManager
-        if: steps.release.outputs.commit
         run: |
           want=$(jq -r '.packageManager | sub("^pnpm@"; "") | sub("\\+.*$"; "")' \
             "$RUNNER_TEMP/upstream/package.json")
@@ -89,7 +63,6 @@ jobs:
           done
 
       - name: Generate cargo-sources.json
-        if: steps.release.outputs.commit
         run: |
           curl -fsSL -o "$RUNNER_TEMP/flatpak-cargo-generator.py" \
             "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/${BUILDER_TOOLS_REV}/cargo/flatpak-cargo-generator.py"
@@ -99,21 +72,18 @@ jobs:
             "$RUNNER_TEMP/upstream/Cargo.lock" -o cargo-sources.json
 
       - name: Generate node-sources.json
-        if: steps.release.outputs.commit
         run: |
           pipx run --spec "git+https://github.com/flatpak/flatpak-builder-tools.git@${BUILDER_TOOLS_REV}#subdirectory=node" \
             flatpak-node-generator pnpm "$RUNNER_TEMP/upstream/pnpm-lock.yaml" \
             --pnpm-store-version v11 -o node-sources.json
 
-      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
-        if: steps.release.outputs.commit
-        with:
-          branch: update/${{ steps.release.outputs.tag }}
-          delete-branch: true
-          sign-commits: true
-          commit-message: Update to ${{ steps.release.outputs.tag }}
-          title: Update to ${{ steps.release.outputs.tag }}
-          body: |
-            Updates rquickshare to [${{ steps.release.outputs.tag }}](https://github.com/asulwer/rquickshare/releases/tag/${{ steps.release.outputs.tag }}) and regenerates `cargo-sources.json` and `node-sources.json` from its lockfiles.
-          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
-          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+      - name: Push to the PR branch
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git add "$MANIFEST" cargo-sources.json node-sources.json
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Regenerate the sources for ${TAG}"
+          git push

@@ -1,14 +1,11 @@
-# cargo-sources.json and node-sources.json are generated from the tagged
-# lockfiles by .github/workflows/update.yml; after changing the tag by hand,
-# run it with "regenerate".
 id: io.github.asulwer.rquickshare
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
+command: rquickshare
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   - org.freedesktop.Sdk.Extension.node24
-command: rquickshare
 
 finish-args:
   - --socket=wayland
@@ -60,11 +57,32 @@ modules:
       env:
         CARGO_HOME: /run/build/rquickshare/cargo
         CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      # Cargo.toml stays at <major>.0.0 upstream; stamp the tag's version as
+      # release.yml does (v1.26.351.13 -> 1.26.351+13). bump.mjs rejects an
+      # empty or malformed version, so a checkout without the tag fails here.
+      - >-
+        node scripts/bump.mjs "$(git describe --tags --exact-match
+        | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)\.\([0-9]*\)$/\1+\2/p')"
+      # No install scripts: Electron's would try to download.
+      - >-
+        pnpm install --dir app/main --offline --frozen-lockfile
+        --trust-lockfile --ignore-scripts
+        --store-dir "$PWD/flatpak-node/pnpm-store"
+      - pnpm --dir app/main tauri build --no-bundle -- --locked
+      - install -Dm755 -t /app/bin target/release/rquickshare
+      - install -Dm644 -t /app/share/applications flatpak/${FLATPAK_ID}.desktop
+      - install -Dm644 -t /app/share/metainfo flatpak/${FLATPAK_ID}.metainfo.xml
+      - >-
+        for icon in 32x32:32x32 128x128:128x128 128x128@2x:256x256 icon:512x512; do
+        install -Dm644 "app/main/src-tauri/icons/${icon%%:*}.png"
+        "/app/share/icons/hicolor/${icon#*:}/apps/${FLATPAK_ID}.png";
+        done
     sources:
       - type: git
         url: https://github.com/asulwer/rquickshare.git
-        tag: v1.26.356.14
-        commit: 3b54c3a411b92599f32570ada1598daedd7f087f
+        tag: v1.26.357.15
+        commit: 942de161ff420d9f38944fecf559dcb381ee59fe
         x-checker-data:
           type: git
           tag-pattern: ^v([\d.]+)$
@@ -83,22 +101,3 @@ modules:
         dest: pnpm
         only-arches:
           - aarch64
-    build-commands:
-      # Cargo.toml stays at <major>.0.0 upstream; stamp the tag's version as
-      # release.yml does (v1.26.351.13 -> 1.26.351+13). update.yml keeps it in
-      # step with the tag.
-      - node scripts/bump.mjs 1.26.356+14
-      # No install scripts: Electron's would try to download.
-      - >-
-        pnpm install --dir app/main --offline --frozen-lockfile
-        --trust-lockfile --ignore-scripts
-        --store-dir "$PWD/flatpak-node/pnpm-store"
-      - pnpm --dir app/main tauri build --no-bundle -- --locked
-      - install -Dm755 -t /app/bin target/release/rquickshare
-      - install -Dm644 -t /app/share/applications flatpak/${FLATPAK_ID}.desktop
-      - install -Dm644 -t /app/share/metainfo flatpak/${FLATPAK_ID}.metainfo.xml
-      - >-
-        for icon in 32x32:32x32 128x128:128x128 128x128@2x:256x256 icon:512x512; do
-        install -Dm644 "app/main/src-tauri/icons/${icon%%:*}.png"
-        "/app/share/icons/hicolor/${icon#*:}/apps/${FLATPAK_ID}.png";
-        done
