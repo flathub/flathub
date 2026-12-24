@@ -1,0 +1,67 @@
+id: com.windcros.browser
+runtime: org.freedesktop.Platform
+runtime-version: "24.08"
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron.BaseApp
+base-version: "24.08"
+separate-locales: false
+command: start-windcros
+
+finish-args:
+  # Windowing and input
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=all                          # webcam / mic hardware for sites
+  # Audio
+  - --socket=pulseaudio
+  # A browser needs the network
+  - --share=network
+  # Downloads, bookmarks, profile data
+  - --filesystem=home
+  # Discord Rich Presence talks to Discord's local IPC socket
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
+  - --talk-name=org.freedesktop.Notifications
+  # Match host cursor theme
+  - --env=XCURSOR_PATH=/run/host/share/icons
+
+cleanup:
+  - /include
+  - /lib/toolchain
+  - /share/man
+
+modules:
+  - name: windcros
+    buildsystem: simple
+    build-commands:
+      - npm ci
+      - npx electron-builder --dir --publish never
+      # Unpacked electron build -> /app/windcros
+      - cp -r dist/linux-unpacked /app/windcros
+      - chmod +x /app/windcros/windcros
+      # Launcher that runs the app under zypak (Electron sandbox inside Flatpak)
+      - install -Dm755 start-windcros.sh /app/bin/start-windcros
+      # Desktop entry
+      - install -Dm644 com.windcros.browser.desktop
+        -t /app/share/applications
+      # Icons (hicolor theme)
+      - install -Dm644 build/icon.png
+        /app/share/icons/hicolor/1024x1024/apps/com.windcros.browser.png
+      # AppStream metainfo
+      - install -Dm644 com.windcros.browser.metainfo.xml
+        /app/share/metainfo/com.windcros.browser.metainfo.xml
+    sources:
+      - type: git
+        url: https://github.com/Samiyyan/windcros.git
+        tag: v5.9.0
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+      # npm dependencies, pinned (generate with flatpak-node-generator, see checklist)
+      - generated-sources.json
+      - type: file
+        path: com.windcros.browser.desktop
+      - type: file
+        path: com.windcros.browser.metainfo.xml
+      - type: file
+        path: start-windcros.sh
