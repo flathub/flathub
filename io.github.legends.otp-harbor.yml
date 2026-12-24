@@ -1,0 +1,138 @@
+id: io.github.legends.otp-harbor
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.dotnet10
+command: otp-harbor
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+cleanup:
+  - /lib/opencv-build
+  - /lib/libOpenCvSharpExtern.so
+
+modules:
+  - name: opencv-arm64
+    only-arches: [aarch64]
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_PREFIX=/app/lib/opencv-build
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+      - -DBUILD_SHARED_LIBS=OFF
+      - -DBUILD_LIST=core,imgproc,imgcodecs,objdetect,videoio
+      - -DBUILD_TESTS=OFF
+      - -DBUILD_PERF_TESTS=OFF
+      - -DBUILD_EXAMPLES=OFF
+      - -DBUILD_opencv_apps=OFF
+      - -DWITH_FFMPEG=OFF
+      - -DWITH_GSTREAMER=OFF
+      - -DWITH_GTK=OFF
+      - -DWITH_OPENCL=OFF
+      - -DWITH_ITT=OFF
+      - -DWITH_IPP=OFF
+      - -DWITH_PROTOBUF=OFF
+      - -DBUILD_PROTOBUF=OFF
+    post-install:
+      - install -Dm644 /run/build/opencv-arm64/LICENSE /app/share/licenses/opencv/LICENSE
+    sources:
+      - type: archive
+        url: https://codeload.github.com/opencv/opencv/tar.gz/refs/tags/4.13.0
+        archive-type: tar-gzip
+        sha256: 1d40ca017ea51c533cf9fd5cbde5b5fe7ae248291ddf2af99d4c17cf8e13017d
+
+  - name: opencvsharp-extern-arm64
+    only-arches: [aarch64]
+    buildsystem: cmake-ninja
+    builddir: true
+    subdir: src
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DOpenCV_DIR=/app/lib/opencv-build/lib/cmake/opencv4
+      - -DNO_CONTRIB=ON
+      - -DNO_BARCODE=ON
+      - -DNO_DNN=ON
+      - -DNO_HIGHGUI=ON
+      - -DNO_ML=ON
+      - -DNO_PHOTO=ON
+      - -DNO_STITCHING=ON
+      - -DNO_VIDEO=ON
+    post-install:
+      - install -Dm644 /run/build/opencvsharp-extern-arm64/LICENSE /app/share/licenses/opencvsharp/LICENSE
+    sources:
+      - type: archive
+        url: https://codeload.github.com/shimat/opencvsharp/tar.gz/f07f79374fe04ba3236a69ab2f451c46a694a281
+        archive-type: tar-gzip
+        sha256: cb4f83e53f657bfd559c718adb36a34fcc7f84b3aa9c749c8965abf71b8bea4c
+
+  - name: otp-harbor
+    buildsystem: simple
+    build-options:
+      prepend-path: /usr/lib/sdk/dotnet10/bin
+      env:
+        DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+        DOTNET_NOLOGO: "1"
+        DOTNET_ROOT: /usr/lib/sdk/dotnet10/lib
+        NUGET_PACKAGES: /run/build/otp-harbor/.nuget/packages
+    build-commands:
+      - >-
+        cc $CPPFLAGS $CFLAGS packaging/flatpak/camera-portal.c -o otp-harbor-camera
+        $LDFLAGS $(pkg-config --cflags --libs gio-unix-2.0 gstreamer-app-1.0)
+      - install -Dm755 otp-harbor-camera /app/libexec/otp-harbor-camera
+      - |
+        set -eu
+        case "$FLATPAK_ARCH" in
+          x86_64) rid=linux-x64 ;;
+          aarch64) rid=linux-arm64 ;;
+          *) exit 1 ;;
+        esac
+        project=OtpHarbor.UI.Avalonia.Desktop/OtpHarbor.UI.Avalonia.Desktop.csproj
+        metainfo=packaging/flatpak/io.github.legends.otp-harbor.metainfo.xml
+        version=$(python3 -c 'import sys; from xml.etree import ElementTree as ET; print(ET.parse(sys.argv[1]).find("releases/release").attrib["version"])' "$metainfo")
+        dotnet restore "$project" -p:RuntimeIdentifier="$rid" -p:Configuration=Release \
+          -p:SelfContained=true -p:NuGetAudit=false --source "$PWD/nuget-sources"
+        dotnet publish "$project" -c Release -r "$rid" --self-contained true --no-restore \
+          -p:Version="$version" -o /app/lib/otp-harbor
+        if [ "$rid" = linux-arm64 ]; then
+          install -m755 /app/lib/libOpenCvSharpExtern.so /app/lib/otp-harbor/libOpenCvSharpExtern.so
+        fi
+        /app/lib/otp-harbor/TOTP.UI.Avalonia.Desktop --m3-native-probe
+      - |
+        python3 - <<'PY'
+        import json
+        from pathlib import Path
+
+        path = Path('/app/lib/otp-harbor/appsettings.json')
+        settings = json.loads(path.read_text(encoding='utf-8-sig'))
+        settings['AutoUpdate']['DistributionMode'] = 'package-manager'
+        settings['AutoUpdate']['Enabled'] = False
+        path.write_text(json.dumps(settings, indent=2) + '\n', encoding='utf-8')
+        PY
+      - |
+        install -Dm755 /dev/stdin /app/bin/otp-harbor <<'EOF'
+        #!/bin/sh
+        exec /app/lib/otp-harbor/TOTP.UI.Avalonia.Desktop "$@"
+        EOF
+      - install -Dm644 packaging/flatpak/io.github.legends.otp-harbor.desktop /app/share/applications/io.github.legends.otp-harbor.desktop
+      - install -Dm644 packaging/flatpak/io.github.legends.otp-harbor.metainfo.xml /app/share/metainfo/io.github.legends.otp-harbor.metainfo.xml
+      - >-
+        gdk-pixbuf-thumbnailer -s 256
+        OtpHarbor.UI.Avalonia.Desktop/Assets/Icons/app-1024.png otp-harbor-icon-256.png
+      - >-
+        install -Dm644 otp-harbor-icon-256.png
+        /app/share/icons/hicolor/256x256/apps/io.github.legends.otp-harbor.png
+      - install -Dm644 LICENSE.txt /app/share/licenses/io.github.legends.otp-harbor/LICENSE.txt
+    sources:
+      - type: git
+        url: https://github.com/Legends/otp-harbor.git
+        tag: v3.0.15
+        commit: c3dad86912ca3f7c69e26999b6b107714d1b525d
+        disable-submodules: true
+      - nuget-sources.json
