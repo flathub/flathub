@@ -1,0 +1,128 @@
+app-id: io.github.fralonra.mapress
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.dotnet10
+build-options:
+  no-debuginfo: true
+  prepend-path: /usr/lib/sdk/dotnet10/bin
+  append-path: /usr/lib/sdk/rust-stable/bin
+  append-ld-library-path: /usr/lib/sdk/dotnet10/lib
+  prepend-pkg-config-path: /usr/lib/sdk/dotnet10/lib/pkgconfig
+
+command: mapress
+
+finish-args:
+  - --device=dri
+  - --filesystem=home
+  - --share=ipc
+  - --socket=x11
+  - --env=DOTNET_ROOT=/app/lib/dotnet
+
+modules:
+  - name: dotnet
+    buildsystem: simple
+    build-commands:
+      - install -d ${FLATPAK_DEST}/lib/dotnet
+      - cp -a /usr/lib/sdk/dotnet10/lib/dotnet
+              /usr/lib/sdk/dotnet10/lib/host
+              /usr/lib/sdk/dotnet10/lib/shared
+              ${FLATPAK_DEST}/lib/dotnet/
+
+  - name: uniffi-bindgen-cs
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/uniffi-bindgen-cs/cargo
+        CARGO_BUILD_JOBS: '2'
+    build-commands:
+      - sed -i 's/members = \["bindgen", "fixtures"\]/members = ["bindgen"]/' Cargo.toml
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline install --path bindgen --root ${FLATPAK_DEST} --verbose
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/NordSecurity/uniffi-bindgen-cs
+        tag: v0.12.1+v0.32.2
+        commit: b9c7a749336545753068aff0e454cefe392ae22d
+      - uniffi-cargo-sources.json
+
+  - name: backend
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/backend/cargo
+      arch:
+        x86_64:
+          env:
+            SKIA_BINARIES_URL: file:///run/build/backend/skia-builds/skia-binaries-x86_64.tar.gz
+        aarch64:
+          env:
+            SKIA_BINARIES_URL: file:///run/build/backend/skia-builds/skia-binaries-aarch64.tar.gz
+    build-commands:
+      - cargo --offline fetch --manifest-path backend/Cargo.toml --verbose
+      - cargo --offline build --manifest-path backend/Cargo.toml --release --verbose
+      - cd backend && uniffi-bindgen-cs --library target/release/libbackend.so -o ${FLATPAK_DEST}/lib
+      - mv backend/target/release/libbackend.so ${FLATPAK_DEST}/lib
+    sources:
+      - type: git
+        url: https://github.com/fralonra/mapress-app
+        tag: v0.1.0-flatpak.1
+        commit: 501f6a58378d0ea98ec65f9b4f315b0f22146857
+      - backend-cargo-sources.json
+      - type: file
+        url: https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-x86_64-unknown-linux-gnu-ganesh-gl-jpegd-jpege-pdf-svg-textlayout-x11.tar.gz
+        sha256: 5f26f871eaf2596d6ee224b264041ce914f2676b66b08bc1b73ca5c22274bd1b
+        dest: skia-builds
+        dest-filename: skia-binaries-x86_64.tar.gz
+        only-arches:
+          - x86_64
+      - type: file
+        url: https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-unknown-linux-gnu-ganesh-gl-jpegd-jpege-pdf-svg-textlayout-x11.tar.gz
+        sha256: 670540e2b7ef0cad24b0c423b07017e8842ca1826e1f9d08c94b42e5006f7826
+        dest: skia-builds
+        dest-filename: skia-binaries-aarch64.tar.gz
+        only-arches:
+          - aarch64
+  
+  - name: mapress
+    buildsystem: simple
+    build-options:
+      env:
+        DOTNET_NOLOGO: '1'
+      arch:
+        x86_64:
+          env:
+            DOTNET_RID: linux-x64
+        aarch64:
+          env:
+            DOTNET_RID: linux-arm64
+    build-commands:
+      - mv ${FLATPAK_DEST}/lib/backend.cs src/Mapress.Backend/backend.cs
+      - mv ${FLATPAK_DEST}/lib/libbackend.so src/Mapress.Backend/libbackend.so
+      - rm -f ${FLATPAK_DEST}/lib/backend.cs
+      - rm -f ${FLATPAK_DEST}/lib/libbackend.so
+
+      - dotnet publish src/Mapress/Mapress.csproj
+        -c Release
+        -r ${DOTNET_RID}
+        --no-self-contained
+        --source nuget-sources
+        -o publish
+
+      - install -d ${FLATPAK_DEST}/lib/mapress
+      - cp -a publish/*                                    ${FLATPAK_DEST}/lib/mapress
+      - ln -s ${FLATPAK_DEST}/lib/mapress/mapress          ${FLATPAK_DEST}/bin/mapress
+
+      - install -Dm644 packaging/linux/mapress.desktop     ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 packaging/linux/mapress.appdata.xml ${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml
+      - install -Dm644 packaging/mapress.svg               ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+    sources:
+      - type: git
+        url: https://github.com/fralonra/mapress-app
+        tag: v0.1.0-flatpak.1
+        commit: 501f6a58378d0ea98ec65f9b4f315b0f22146857
+      - nuget-sources.json
