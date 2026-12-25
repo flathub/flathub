@@ -1,0 +1,73 @@
+app-id: io.github.actionazero.glm-desktop
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: glm-desktop
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network
+  - --socket=pulseaudio
+  - --filesystem=home
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+modules:
+  - name: glm-desktop
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/glm-desktop/cargo
+        CARGO_NET_OFFLINE: 'true'
+        XDG_CACHE_HOME: /run/build/glm-desktop/flatpak-node/cache
+        HOME: /run/build/glm-desktop
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    sources:
+      - type: git
+        url: https://github.com/actionazero/glm-desktop.git
+        tag: v2.23.0
+        commit: b1d6a8dbdac51c717d37a18df89a7a0a3b3bdd15
+      - cargo-sources.json
+      - node-sources.json
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.26.0.tgz
+        sha256: 672f6842cc67f2141b1d452f456d8dcb262d091e4671afaa3c612667806e54ce
+        strip-components: 1
+        dest: pnpm-x64
+        only-arches:
+          - x86_64
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.26.0.tgz
+        sha256: 7f0777954c0226f16879c05a1d4e3bec164de9a38613dd03893517768a8eed28
+        strip-components: 1
+        dest: pnpm-arm64
+        only-arches:
+          - aarch64
+    build-commands:
+      - mkdir -p .cargo
+      - printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/run/build/glm-desktop/cargo/vendor"\n' > .cargo/config.toml
+      - |
+        mkdir -p .flatpak-bin
+        if [ -x pnpm-x64/pnpm ]; then
+          install -m755 pnpm-x64/pnpm .flatpak-bin/pnpm
+        else
+          install -m755 pnpm-arm64/pnpm .flatpak-bin/pnpm
+        fi
+      - PATH="$PWD/.flatpak-bin:$PATH" pnpm install --offline --frozen-lockfile --trust-lockfile
+      - PATH="$PWD/.flatpak-bin:$PATH" pnpm --filter @glm/desktop build
+      - cargo build --release --offline --locked -p glm-desktop
+      - install -Dm755 target/release/glm-desktop ${FLATPAK_DEST}/bin/glm-desktop
+      - install -Dm644 packaging/flathub/io.github.actionazero.glm-desktop.desktop ${FLATPAK_DEST}/share/applications/io.github.actionazero.glm-desktop.desktop
+      - install -Dm644 packaging/flathub/io.github.actionazero.glm-desktop.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.actionazero.glm-desktop.metainfo.xml
+      - install -Dm644 apps/desktop/src-tauri/icons/32x32.png ${FLATPAK_DEST}/share/icons/hicolor/32x32/apps/io.github.actionazero.glm-desktop.png
+      - install -Dm644 apps/desktop/src-tauri/icons/64x64.png ${FLATPAK_DEST}/share/icons/hicolor/64x64/apps/io.github.actionazero.glm-desktop.png
+      - install -Dm644 apps/desktop/src-tauri/icons/128x128.png ${FLATPAK_DEST}/share/icons/hicolor/128x128/apps/io.github.actionazero.glm-desktop.png
+      - install -Dm644 apps/desktop/src-tauri/icons/128x128@2x.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/io.github.actionazero.glm-desktop.png
+      - install -Dm644 apps/desktop/src-tauri/icons/icon.png ${FLATPAK_DEST}/share/icons/hicolor/512x512/apps/io.github.actionazero.glm-desktop.png
