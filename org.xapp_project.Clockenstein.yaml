@@ -1,0 +1,104 @@
+app-id: org.xapp_project.Clockenstein
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: clockenstein-calendar
+rename-desktop-file: org.x.clockenstein.Calendar.desktop
+rename-icon: clockenstein-calendar
+copy-icon: true
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Calendar synchronization
+  - --share=network
+  # Alarm and reminder sounds
+  - --socket=pulseaudio
+  # The daemon and the notification agent use their upstream D-Bus names
+  - --own-name=org.x.clockenstein.Calendar.*
+  # To store clockenstein data
+  - --env=CLOCKENSTEIN_DATA_DIR=/var/data/clockenstein
+cleanup:
+  - /bin/cffi-gen-src
+  - /bin/change_tz
+  - /bin/google-oauthlib-tool
+  - /bin/icalendar
+  - /bin/ics_diff
+  - /bin/idna
+  - /bin/normalizer
+  - /bin/pybabel
+  - /bin/x-wr-timezone
+  - /bin/xsi-replace-adwaita-symbolic
+  - /include
+  - /lib/pkgconfig
+  - /share/gir-1.0
+  - /share/glade
+modules:
+  # Common libraries for Xapp Project
+  - modules/libxapp.yaml
+
+  # App spesific Python modules
+  - modules/python3-requirements.yaml
+
+  # Required by: gsound.
+  - shared-modules/libcanberra/libcanberra.json
+
+  # Required by: Clockenstein.
+  # Alarm and reminder sounds
+  - name: gsound
+    buildsystem: meson
+    config-opts:
+      - -Denable_vala=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/gsound/1.0/gsound-1.0.3.tar.xz
+        sha256: ca2d039e1ebd148647017a7f548862350bc9af01986d39f10cfdc8e95f07881a
+        x-checker-data:
+          type: gnome
+          name: gsound
+
+  - name: Clockenstein
+    buildsystem: meson
+    post-install:
+      # Start the daemon and the notification agent along with the applications
+      - install -Dm644 ../clockenstein-services.sh -t /app/libexec/
+      - install -Dm644 ../${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
+
+      # Clock App
+      # Out of the rename-icon command, therefore we edit them manually
+      - cp /app/share/icons/hicolor/scalable/apps/clockenstein-clocks.svg /app/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.Clocks.svg
+      - mv /app/share/applications/org.x.clockenstein.Clocks.desktop /app/share/applications/${FLATPAK_ID}.Clocks.desktop
+      - desktop-file-edit --set-icon=${FLATPAK_ID}.Clocks /app/share/applications/${FLATPAK_ID}.Clocks.desktop
+    cleanup:
+      # Mostly useles for a flatpak
+      - /bin/clockenstein-cli
+      - /share/metainfo/org.x.*
+    sources:
+      - type: git
+        url: https://github.com/xapp-project/clockenstein.git
+        tag: 2.0.9
+        commit: 2fe49cd9644c5a6a645abea943b3b1ecb01c8a94
+        x-checker-data:
+          is-main-source: true
+          type: git
+          tag-pattern: ^([\d.]+)$
+
+      # Fix the daemon related issues
+      - type: patch
+        path: patches/clockenstein-flatpak-services.patch
+
+      # Use the Flatpak ID for the applications and their windows
+      - type: patch
+        path: patches/fix-application-id.patch
+
+      # What if no keyring provided?
+      - type: patch
+        path: patches/clockenstein-caldav-keyring-error.patch
+
+      # Essential services
+      - type: file
+        path: modules/clockenstein-services.sh
+
+      - type: file
+        path: org.xapp_project.Clockenstein.metainfo.xml
