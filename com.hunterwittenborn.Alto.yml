@@ -1,0 +1,91 @@
+id: com.hunterwittenborn.Alto
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+separate-locales: false
+command: alto
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.golang
+  - org.freedesktop.Sdk.Extension.node24
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Alto syncs the folders the user picks, which can be anywhere in their system
+  - --filesystem=home
+  # Tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Files deleted by a sync go to the trash
+  - --env=ELECTRON_TRASH=gio
+  # Cursor themes are in the host's icon folders, which Flatpak mounts under /run/host.
+  # Without this, Electron can't find them on Wayland and the cursor can be the wrong size.
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+
+modules:
+  # Same version as RCLONE_VERSION in Alto's packages/node/src/rclone-install.ts
+  - name: rclone
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/golang/bin
+    build-commands:
+      - go build -mod=vendor -trimpath -ldflags "-X github.com/rclone/rclone/fs.Version=v1.75.2" -o rclone .
+      - install -Dm755 rclone -t ${FLATPAK_DEST}/bin
+    sources:
+      - type: archive
+        url: https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2.tar.gz
+        sha256: fa64537e7276196310dbb0bcea6330f03b40e5790197b88f14cce6a19f40eb67
+      - type: archive
+        url: https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2-vendor.tar.gz
+        sha256: 69b356c0b1800052c33ce0e0e11f18df8717a721aab346b553dc1ab44c8caae8
+        dest: vendor
+
+  - name: alto
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node24/bin
+      env:
+        ALTO_BUNDLE_RCLONE: '0'
+        # Otherwise Alto calls itself a nightly
+        ALTO_RELEASE: '1'
+        XDG_CACHE_HOME: /run/build/alto/flatpak-node/cache
+        npm_config_cache: /run/build/alto/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+    build-commands:
+      # Alto's repo also has its website, whose install script downloads a browser. That fails
+      # without a network, and the app doesn't need any install scripts, so skip them all.
+      - npm ci --offline --ignore-scripts
+      # Builds the app into apps/desktop/out
+      - npm run package --workspace @alto/desktop
+      - mkdir -p ${FLATPAK_DEST}/lib
+      - cp -r apps/desktop/out/Alto-linux-* ${FLATPAK_DEST}/lib/alto
+      - install -Dm755 alto.sh ${FLATPAK_DEST}/bin/alto
+      - install -Dm644 apps/desktop/assets/linux/${FLATPAK_ID}.desktop -t ${FLATPAK_DEST}/share/applications
+      - install -Dm644 apps/desktop/assets/linux/${FLATPAK_ID}.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo
+      - install -Dm644 assets/icons/${FLATPAK_ID}.svg -t ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps
+    sources:
+      - type: git
+        url: https://github.com/hwittenborn/alto.git
+        tag: v0.14.0
+        commit: 093a6ffd0d0630175493a22541b6ac7b9aa70c6c
+      - generated-sources.json
+      # Alto's Electron fork. The folder is @electron/get's cache key for the release's URL.
+      - type: file
+        url: https://github.com/chameo-js/electron/releases/download/v45.8.2-chameo.2/electron-v45.8.2-chameo.2-linux-x64.zip
+        sha256: 561213d7698b9836cb88ea3de755adc642031dd7683d8f9101800b8651b6abb0
+        dest: flatpak-node/cache/electron/46d715fffb8c0939513a09a04d7a7c0d0678f6407b358eba61929036aa931902
+        only-arches:
+          - x86_64
+      - type: file
+        url: https://github.com/chameo-js/electron/releases/download/v45.8.2-chameo.2/electron-v45.8.2-chameo.2-linux-arm64.zip
+        sha256: 71756a1c7422d6c77e0740f5d24f8abf9c7407e46abb73917628e589cd59e743
+        dest: flatpak-node/cache/electron/46d715fffb8c0939513a09a04d7a7c0d0678f6407b358eba61929036aa931902
+        only-arches:
+          - aarch64
+      - type: script
+        dest-filename: alto.sh
+        commands:
+          - exec zypak-wrapper /app/lib/alto/alto "$@"
