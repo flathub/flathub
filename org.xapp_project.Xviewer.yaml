@@ -1,0 +1,163 @@
+app-id: org.xapp_project.Xviewer
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: xviewer
+rename-icon: xviewer
+copy-icon: true
+rename-desktop-file: xviewer.desktop
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=home
+  # Map plugin requires network permission to show the image location
+  - --share=network
+cleanup:
+  - /bin/xsi-replace-adwaita-symbolic
+  - /include
+  - /lib/pkgconfig
+  - /share/doc
+  - /share/gir-1.0
+  - /share/glade
+  - /share/gtk-doc
+  - /share/man
+  - /share/icons/hicolor/icon-theme.cache
+  - '*.la'
+modules:
+
+  # Common libraries for Xapp Project
+  - libxapp.yaml
+
+  # Required by: Xviewer. Thumbnails
+  - name: cinnamon-desktop
+    buildsystem: meson
+    config-opts:
+      - -Dalsa=false
+      - -Dsystemd=disabled
+      # The thumbnailers of the host are not available in the sandbox
+      - -Dbubblewrap=disabled
+    cleanup:
+      - /lib/libcvc.*
+      - /lib/girepository-1.0/Cvc-*
+    sources:
+      - type: git
+        url: https://github.com/linuxmint/cinnamon-desktop.git
+        tag: 6.8.4
+        commit: 7f9c45ef583baf881b2ddf8647dc9b3cf28d7936
+        x-checker-data:
+          type: git
+          tag-pattern: ^([\d.]+)$
+
+  # Required by: Xviewer. Plugins
+  # Copied from: https://github.com/flathub/org.gnome.gedit/blob/master/org.gnome.gedit.yml#L106
+  - name: libpeas
+    buildsystem: meson
+    config-opts:
+      - -Dlua51=false
+      # To support python extensions
+      - -Dpython3=true
+      - -Ddemos=false
+      - -Dglade_catalog=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/libpeas/1.38/libpeas-1.38.1.tar.xz
+        sha256: e82fd328adcac1aba34b64136bdfcbbacf2b3258a8bc4e5f480a72502a611ae9
+        x-checker-data:
+          type: gnome
+          name: libpeas
+          versions:
+            <: '1.39'
+
+  # Required by: Xviewer. XMP metadata
+  # Copied from: https://github.com/flathub/org.gnome.eog/blob/master/org.gnome.eog.yml
+  - name: exempi
+    rm-configure: true
+    config-opts:
+      - --disable-unittest
+      - --disable-static
+    cleanup:
+      - /bin
+    sources:
+      - type: archive
+        url: https://libopenraw.freedesktop.org/download/exempi-2.6.6.tar.bz2
+        sha256: 7513b7e42c3bd90a58d77d938c60d2e87c68f81646e7cb8b12d71fe334391c6f
+        x-checker-data:
+          type: anitya
+          project-id: 767
+          url-template: https://libopenraw.freedesktop.org/download/exempi-$version.tar.bz2
+      - type: script
+        dest-filename: autogen.sh
+        commands:
+          - autoreconf -vfi
+
+  # Required by: Xviewer plugins. Map
+  # Copied from: https://github.com/flathub/org.darktable.Darktable/blob/master/org.darktable.Darktable.json
+  - name: osm-gps-map
+    config-opts:
+      - --enable-introspection=no
+      - --disable-static
+    cleanup:
+      - /bin
+    sources:
+      - type: archive
+        url: https://github.com/nzjrs/osm-gps-map/releases/download/1.2.2/osm-gps-map-1.2.2.tar.gz
+        sha256: 051383588f0fdb60f59047c6559110c35025ea72b6eca700af532c020a6b55ec
+        x-checker-data:
+          type: anitya
+          project-id: 6826
+          stable-only: true
+          url-template: https://github.com/nzjrs/osm-gps-map/releases/download/$version/osm-gps-map-$version.tar.gz
+
+  - name: Xviewer
+    buildsystem: meson
+    config-opts:
+      - -Dexempi=enabled
+      - -Dexif=enabled
+      - -Djpeg=enabled
+      - -Dlcms=enabled
+      - -Drsvg=enabled
+      - -Ddocs=false
+    post-install:
+      - install -Dm644 ../${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
+    cleanup:
+      - /share/metainfo/xviewer.*
+    sources:
+      - type: git
+        url: https://github.com/linuxmint/xviewer.git
+        tag: 3.4.21
+        commit: 00afecd91274621d46998cca519454375a4e15ff
+        x-checker-data:
+          is-main-source: true
+          type: git
+          tag-pattern: ^([\d.]+)$
+
+      - type: patch
+        path: patches/fix-application-id.patch
+
+      - type: patch
+        path: patches/disable-set-as-wallpaper.patch
+
+      - type: patch
+        path: patches/set-translation-directory-of-plugins.patch
+
+      - type: file
+        path: org.xapp_project.Xviewer.metainfo.xml
+
+  # Must be built after Xviewer
+  - name: Xviewer-plugins
+    buildsystem: meson
+    cleanup:
+      - /share/metainfo/xviewer-*
+    sources:
+      - type: git
+        url: https://github.com/linuxmint/xviewer-plugins.git
+        tag: 3.4.5
+        commit: 31023f6344f72fb22f2d7b8020779c3878de0f65
+        x-checker-data:
+          type: git
+          tag-pattern: ^([\d.]+)$
+
+      - type: patch
+        path: patches/disable-send-by-mail-plugin.patch
