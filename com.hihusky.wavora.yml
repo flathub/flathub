@@ -1,0 +1,49 @@
+id: com.hihusky.wavora
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: wavora
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+finish-args:
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --filesystem=xdg-music:ro
+
+modules:
+  - name: wavora
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin:/run/build/wavora/slang/bin
+      env:
+        CARGO_HOME: /run/build/wavora/cargo
+        CARGO_NET_OFFLINE: 'true'
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+    build-commands:
+      - |
+        set -eu
+        set -- flatpak-cargo/git/optics-*
+        test "$#" -eq 1
+        test -f "$1/meson.build"
+        cp -a "$1/." "$CARGO_HOME/"
+      - cargo build --workspace --release --frozen
+      - scripts/package-release.sh v0.0.22
+      - |
+        name=wavora-v0.0.22-x86_64-linux
+        tar -xzf "target/stage/$name.tar.gz" -C "$FLATPAK_DEST" \
+          --strip-components=1 "$name/bin" "$name/share"
+      - install -Dm644 LICENSE "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/LICENSE"
+    sources:
+      - type: git
+        url: https://github.com/ming2k/wavora.git
+        tag: v0.0.22
+        commit: 4ae78ec795b0dfbfcfa7c4090a9695c5efdb9f41
+      - type: archive
+        url: https://github.com/shader-slang/slang/releases/download/v2026.21/slang-2026.21-linux-x86_64.tar.gz
+        sha256: 691f9341e5bec099eec97ee30a83bcbef541cee7fe3b4de68a821d42f9506c2f
+        dest: slang
+        strip-components: 0
+      - cargo-sources.json
+
