@@ -1,0 +1,92 @@
+id: io.github.fovty.HushMic
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: hushmic
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # records the microphone and adds the cleaned one
+  - --filesystem=xdg-run/pipewire-0:ro
+  # tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+
+modules:
+  # The runtime lacks the pipewire program and its filter-chain module,
+  # which the noise suppression runs in
+  - name: pipewire
+    buildsystem: meson
+    config-opts:
+      - -Dauto_features=disabled
+      - -Dexamples=disabled
+      - -Dtests=disabled
+      - -Dpipewire-jack=disabled
+      - -Dpipewire-v4l2=disabled
+      - -Dsession-managers=[]
+      - -Dsndfile=enabled
+      - -Dpw-cat=enabled
+      - -Drlimits-install=false
+      - -Daudiotestsrc=disabled
+      - -Dvideotestsrc=disabled
+      - -Dvideoconvert=disabled
+    cleanup:
+      - /bin/pipewire-*
+      - /bin/spa-*
+      - /lib/pipewire-0.3/libpipewire-module-netjack2-*
+      - /lib/pipewire-0.3/libpipewire-module-protocol-pulse.so
+      - /lib/pipewire-0.3/libpipewire-module-rtp-*
+      - /lib/pipewire-0.3/libpipewire-module-vban-*
+      - /lib/spa-0.2/libspa.so
+      - /share/locale
+      - /share/pipewire/client.conf.avail
+      - /share/pipewire/filter-chain*
+      - /share/pipewire/jack.conf
+      - /share/pipewire/minimal.conf
+      - /share/pipewire/pipewire*
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/pipewire/pipewire.git
+        tag: 1.6.12
+        commit: d3069f761fe7d6e54980d55d59de22ce8cdf6bb4
+
+  - name: dpdfnet-models
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 *.weights.f32 -t /app/share/hushmic/models
+    sources:
+      - type: file
+        url: https://raw.githubusercontent.com/ceva-ip/DPDFNet/afa8292f3b8083c3daadd06dbcfe4ff877dd3172/optimized_inference/models/dpdfnet8_48khz_hr/weights.f32
+        sha256: 5a5bb67a8619090c54dc2793536fe813fe38123b236d445f3433aafe3075529d
+        dest-filename: dpdfnet8_48khz_hr.weights.f32
+      - type: file
+        url: https://raw.githubusercontent.com/ceva-ip/DPDFNet/afa8292f3b8083c3daadd06dbcfe4ff877dd3172/optimized_inference/models/dpdfnet2_48khz_hr/weights.f32
+        sha256: cb7248b8fccbff7b32f254ec2ed0061e604514b2ccd98d997cd081a876424e7b
+        dest-filename: dpdfnet2_48khz_hr.weights.f32
+      - type: file
+        url: https://raw.githubusercontent.com/ceva-ip/DPDFNet/afa8292f3b8083c3daadd06dbcfe4ff877dd3172/LICENSE
+        sha256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+
+  - name: hushmic
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/hushmic/cargo
+    build-commands:
+      - cargo build --release --offline --features hushmic/opus
+      - packaging/flatpak/install.sh
+    sources:
+      - type: git
+        url: https://github.com/Fovty/HushMic.git
+        tag: v1.1.1
+        commit: 3360193d08220956cfb4eab5784007bfeb6c04df
+      - cargo-sources.json
