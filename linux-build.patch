@@ -1,0 +1,228 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0be8411..1c3681c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -104,8 +104,10 @@ list(APPEND mcview_files
+   Source/GLAttributes.hpp
+   Source/GLBuffer.hpp
+   Source/GameDirectoryBrowserModel.hpp
+-  Resource/Shader/tile.vert
+-  Resource/Shader/color.frag
++  #Resource/Shader/tile.vert #damn sS
++  #Resource/Shader/color.frag
++  Resource/shader/tile.vert
++  Resource/shader/color.frag
+   Source/PinEdit.hpp
+   Source/Palette.hpp
+   Source/Palette.cpp
+@@ -157,6 +159,7 @@ juce_add_binary_data(mcview-binary-data
+     Resource/icon_small.png
+     Resource/icon_large.png
+     Resource/japanese.lang
++    Resource/french.lang
+     Resource/shader/tile.vert
+     Resource/shader/color.frag
+ )
+@@ -191,9 +194,10 @@ target_link_libraries(mcview
+     je2be
+     juce::juce_gui_extra
+     juce::juce_opengl
++    $<$<PLATFORM_ID:Linux>:atomic> #for linux
+   PUBLIC
+     juce::juce_recommended_config_flags
+-    juce::juce_recommended_lto_flags
++    juce::juce_recommended_lto_flags #bothers it apparently, may comment
+ )
+ 
+ target_include_directories(mcview
+diff --git a/Resource/french.lang b/Resource/french.lang
+new file mode 100644
+index 0000000..e8adc23
+--- /dev/null
++++ b/Resource/french.lang
+@@ -0,0 +1,46 @@
++//French translation by chrisalex82 :D
++language: French
++
++"Overworld" = "L'Overworld"
++"The Nether" = "Le Nether"
++"The End" = "L'End"
++"Writing image file" = "Ecriture du fichier de l'image"
++"Choose file name" = "Choisissez le nom du fichier"
++"Optical Density" = "Densité Optique"
++"Translucent" = "Transparence"
++"Water" = "Eau"
++"Biome" = "Biome"
++"Enable" = "Activer"
++"Blend" = "Transition"
++"Select \"saves\" directory of Minecraft Java Edition" = "Sélectionner le dossier \"saves\" de Minecraft Edition Java"
++"Select world directory of Minecraft Bedrock Edition" = "Sélectionner un dossier monde de Minecraft Edition Bedrock"
++"Select world directory of Minecraft Java Edition" = "Sélectionner un dossier monde de Minecraft Edition Java"
++"Other" = "Autre"
++"Enable marker pin" = "Activer les épingles de repère"
++"Put a pin here" = "Mettre une épingle de repère ici"
++"Please enter a pin name" = "Veuillez entrez un nom d'épingle de repère"
++"Delete" = "Supprimer"
++"Rename" = "Renommer"
++"This dialog opens the default location of the \"saves\" directory. If this directory is appropriate, press the \"Open\" button" = "Ce dialogue ouvre l'emplacement par défault du dossier \"saves\". Si ce dossier est correct, appuyez sur le bouton \"Ouvrir\""
++"Block color palette" = "Palette de couleur des blocks"
++"Lighting type" = "Type d'éclairage"
++"Top-left lighting (mcview original)" = "Eclairage de dessus-gauche (original de mcview)"
++"Top lighting (same as in-game map)" = "Eclairage de dessus (même qu'en jeu)"
++"Shutting down" = "En train de s'éteindre"
++"Capture" = "Capturer"
++"Settings" = "Paramètres"
++"Cancel" = "Annuler"
++"Register Bedrock world directory" = "Indiquer un dossier monde Bedrock"
++"Register Java world directory" = "Indiquer un dossier monde Java"
++"Confirm" = "Confirmer"
++"Do you really want to unregister?" = "Voulez-vous vraiment désenregistrer ?"
++"Unregister" = "Désenregistrer"
++"Error" = "Erreur"
++"Failed compiling shader" = "La compilation du nuanceur (shader) a échoué"
++"The selected world could not be opened" = "Le monde séléctionné n'a pas pu être ouvert"
++"Java" = "Java"
++"Bedrock" = "Bedrock"
++"Open in Finder" = "Ouvrir dans Finder"
++"Open in Explorer" = "Ouvrir dans l'Explorateur de fichiers"
++"Failed to compile OpenGL shader" = "La compilation du nuanceur (shader) OpenGL a échoué"
++"Loading OpenGL context" = "Chargement du contexte OpenGL"
+diff --git a/Source/File.hpp b/Source/File.hpp
+index fa225b0..01625e3 100644
+--- a/Source/File.hpp
++++ b/Source/File.hpp
+@@ -14,16 +14,15 @@ static juce::File DefaultJavaSaveDirectory() {
+   using namespace juce;
+ #if JUCE_WINDOWS
+   return File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile(".minecraft").getChildFile("saves");
++#elif JUCE_LINUX
++  return File::getSpecialLocation(File::userHomeDirectory).getChildFile(".minecraft").getChildFile("saves");
+ #else
+   File library = File::getSpecialLocation(File::userHomeDirectory).getParentDirectory().getParentDirectory().getParentDirectory();
+   return library.getChildFile("Application Support").getChildFile("minecraft").getChildFile("saves");
+ #endif
+ }
+ 
+-static juce::File DefaultBedrockSaveDirectory() {
+-#if JUCE_WINDOWS
+-  auto userApplicationDataDirectory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+-  auto users = userApplicationDataDirectory.getChildFile("Minecraft Bedrock").getChildFile("Users");
++static juce::File FindBedrockUserWorldsDirectory(juce::File const &users) { // extracted helper to reuse Users/<id>/games/com.mojang lookup on both windows and linux flarial
+   if (users.exists() && users.isDirectory()) {
+     juce::DirectoryIterator itr(users, false, "*", juce::File::findDirectories);
+     juce::String userId;
+@@ -58,6 +57,16 @@ static juce::File DefaultBedrockSaveDirectory() {
+       return users.getChildFile(userId).getChildFile("games").getChildFile("com.mojang").getChildFile("minecraftWorlds");
+     }
+   }
++  return juce::File();
++}
++
++static juce::File DefaultBedrockSaveDirectory() {
++#if JUCE_WINDOWS
++  auto userApplicationDataDirectory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
++  auto users = userApplicationDataDirectory.getChildFile("Minecraft Bedrock").getChildFile("Users");
++  if (auto worlds = FindBedrockUserWorldsDirectory(users); worlds != juce::File()) { // REPLACED inline loop with helper call to avoid code duplication
++    return worlds;
++  }
+   return userApplicationDataDirectory
+       .getParentDirectory()
+       .getChildFile("Local")
+@@ -67,13 +76,30 @@ static juce::File DefaultBedrockSaveDirectory() {
+       .getChildFile("games")
+       .getChildFile("com.mojang")
+       .getChildFile("minecraftWorlds");
++#elif JUCE_LINUX
++  auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory); // to resolve /home/<user> once for all linux bedrock paths
++  auto localShare = home.getChildFile(".local").getChildFile("share"); //to resolve ~/.local/share for native mcpelauncher and flarial (slop thuing)
++  juce::File candidates[] = { // list of standard mcpelauncher world paths in priority order
++      localShare.getChildFile("mcpelauncher").getChildFile("games").getChildFile("com.mojang").getChildFile("minecraftWorlds"), // Added native mcpelauncher worlds path
++      home.getChildFile(".var").getChildFile("app").getChildFile("io.mrarm.mcpelauncher").getChildFile("data").getChildFile("mcpelauncher").getChildFile("games").getChildFile("com.mojang").getChildFile("minecraftWorlds"), // flatpak mcpelauncher worlds path
++  };
++  for (auto const &dir : candidates) { // oop to check if native or flatpak mcpelauncher worlds directory exists at all
++    if (dir.exists() && dir.isDirectory()) {
++      return dir;
++    }
++  }
++  auto flarialUsers = localShare.getChildFile("Flarial/Linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock/Users"); // added flarial wine/proton prefix Users directory
++  if (auto worlds = FindBedrockUserWorldsDirectory(flarialUsers); worlds != juce::File()) { // scans flarial Users/* directory using the shared numeric userId helper
++    return worlds;
++  }
++  return candidates[0];
+ #else
+   return juce::File();
+ #endif
+ }
+ 
+ static juce::File TempDirectory() {
+-#if JUCE_WINDOWS
++#if JUCE_WINDOWS || JUCE_LINUX //better
+   return juce::File::getSpecialLocation(juce::File::SpecialLocationType::tempDirectory).getChildFile("mcview");
+ #else
+   return juce::File::getSpecialLocation(juce::File::SpecialLocationType::tempDirectory);
+diff --git a/Source/LocalizationHelper.hpp b/Source/LocalizationHelper.hpp
+index b13c04b..f645a25 100644
+--- a/Source/LocalizationHelper.hpp
++++ b/Source/LocalizationHelper.hpp
+@@ -10,12 +10,18 @@ public:
+     if (lang == 0x0411) {
+       return Japanese();
+     }
++    else if (PRIMARYLANGID(lang) == LANG_FRENCH) { //you can use "0x040c" but it will only work for france french not canada belgium ect
++      return French();
++    }
+     return nullptr;
+ #elif JUCE_MAC
+     NSString *language = [[NSLocale preferredLanguages] firstObject];
+     if ([language isEqualToString:@"ja-JP"]) {
+       return Japanese();
+     }
++    else if ([language isEqualToString:@"fr-FR"]) {
++      return French();
++    }
+     return nullptr;
+ #else
+     return nullptr;
+@@ -78,6 +84,9 @@ private:
+   static juce::LocalisedStrings *Japanese() {
+     return LoadLocalisedStrings(BinaryData::japanese_lang, BinaryData::japanese_langSize);
+   }
++  static juce::LocalisedStrings *French() {
++    return LoadLocalisedStrings(BinaryData::french_lang, BinaryData::french_langSize);
++  }
+ 
+   LocalizationHelper() = delete;
+ };
+diff --git a/Source/PNGWriter.cpp b/Source/PNGWriter.cpp
+index 4ccbe03..7ca934b 100644
+--- a/Source/PNGWriter.cpp
++++ b/Source/PNGWriter.cpp
+@@ -684,7 +684,8 @@ PNGWriter::~PNGWriter() {
+   png_structrp pngWriteStruct = (png_structrp)fWriteStruct;
+   png_infop pngInfoStruct = (png_infop)fInfoStruct;
+   png_write_end(pngWriteStruct, pngInfoStruct);
+-  png_destroy_write_struct(&pngWriteStruct, &pngInfoStruct);
++  //png_destroy_write_struct(&pngWriteStruct, &pngInfoStruct); // for linux and also safe for other platforms!!!!!!!!
++  png_destroy_write_struct((png_structpp)&pngWriteStruct, (png_infopp)&pngInfoStruct);
+ }
+ 
+ void PNGWriter::writeRow(PixelARGB *row) {
+diff --git a/Source/Settings.hpp b/Source/Settings.hpp
+index d79e0db..a5f0f0a 100644
+--- a/Source/Settings.hpp
++++ b/Source/Settings.hpp
+@@ -210,6 +210,14 @@ public:
+   static juce::File ConfigDirectory() {
+ #if JUCE_WINDOWS
+     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(".mcview");
++//#elif JUCE_LINUX // added so linux uses standard XDG config (~/.config/mcview) instead of macOS's Application Support thing
++//    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("mcview"); // also supports ~/.var/app/<app-id>/config/mcview in Flatpak //NOOOOOOOOOO YOU BASTAAARD
++#elif JUCE_LINUX // flatpak fix basically for home detection
++    juce::String xdgConfig = juce::SystemStats::getEnvironmentVariable("XDG_CONFIG_HOME", {});
++    juce::File baseDir = xdgConfig.isNotEmpty()
++        ? juce::File(xdgConfig)
++        : juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
++    return baseDir.getChildFile("mcview");
+ #else
+     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Application Support").getChildFile(".mcview");
+ #endif

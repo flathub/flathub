@@ -1,0 +1,351 @@
+id: io.github.kbinani.mcview
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: mcview
+
+finish-args:
+  # X11 + XShm access
+  - --share=ipc
+  - --socket=fallback-x11
+  # Wayland access
+  - --socket=wayland
+  # uses OpenGL rendering GPU acceleration if needed # for map rendring it would be better yeah ig
+  - --device=dri
+  # Persist mcview settings (~/.config/mcview)
+  # - --filesystem=xdg-config/mcview:create #unsure, should give choice to user (in another fork of the app, there are no additional features here)
+  # default linux minecraft world dirs
+  - --filesystem=~/.minecraft/saves:ro
+  #- --filesystem=~/.var/app/com.mojang.Minecraft/.minecraft/saves:ro #flatpak nvm flatpaks DONT work  🥀🥀🥀🥀🥀🥀🥀🥀
+  #- --filesystem=~/.local/share/mcpelauncher/games/com.mojang/minecraftWorlds:ro
+  - --filesystem=xdg-data/mcpelauncher/games/com.mojang/minecraftWorlds:ro   #hmm this xdg-data stuff is handy
+  #- --filesystem=xdg-config/mcview:ro #maybe for future synchronisation may use portals tho
+
+cleanup: #i absolutly have no clue about this but sure ig
+  # - '/include'
+  # - '/bin/mcview-*'
+  # - '*.a'
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - '*.a'
+  - '*.la'
+
+# i give up i am sorry its 4 am and asked google ai search overview i do understand it tho but i am too tired see (1)
+
+# GIT_LFS_SKIP_SMUDGE=1 flatpak-builder --force-clean --user --install-deps-from=flathub --install ../mcview/flatpak io.github.kbinani.mcview.yml
+
+modules: #no way i can just use commands lmao
+  - name: mcview
+    buildsystem: simple
+
+    build-commands:
+
+      # git clone -b base --recurse-submodules https://github.com/chrisalexdev/mcview
+      # cd mcview
+      # ln -s CMake cmake
+      # cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      # cmake --build build -j$(nproc)
+
+      # cd mcview/build/mcview_artefacts/Release/
+      # ./mcview 
+
+      - ln -s CMake cmake  #omg bro (linux case)
+      - >  #god
+        cmake -S . -B build -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DCPM_libminecraft-file_SOURCE=/run/build/mcview/_deps/libminecraft-file
+        -DCPM_defer_SOURCE=/run/build/mcview/_deps/defer
+        -DCPM_leveldb_SOURCE=/run/build/mcview/_deps/leveldb
+        -DCPM_cxxopts_SOURCE=/run/build/mcview/_deps/cxxopts
+        -DCPM_nlohmann_json_SOURCE=/run/build/mcview/_deps/nlohmann_json
+        -DCPM_minizip_SOURCE=/run/build/mcview/_deps/minizip
+        -DCPM_pbar_SOURCE=/run/build/mcview/_deps/pbar
+        -DCPM_sparse_SOURCE=/run/build/mcview/_deps/sparse
+        -DCPM_libdeflate_SOURCE=/run/build/mcview/_deps/libdeflate
+        -DCPM_lz4_SOURCE=/run/build/mcview/_deps/lz4
+        -DCPM_doctest_SOURCE=/run/build/mcview/_deps/doctest
+        -DCPM_icu-cpm_SOURCE=/run/build/mcview/_deps/icu-cpm
+        -DCPM_icu_SOURCE=/run/build/mcview/_deps/icu
+      - cmake --build build -j${FLATPAK_BUILDER_N_JOBS}
+      # Install main executable
+      - install -Dm755 build/mcview_artefacts/Release/mcview /app/bin/mcview
+      # Install Desktop Entry, AppStream MetaInfo, Icon, and License
+      - install -Dm644 applications/io.github.kbinani.mcview.desktop /app/share/applications/io.github.kbinani.mcview.desktop
+      - install -Dm644 metainfo/io.github.kbinani.mcview.metainfo.xml /app/share/metainfo/io.github.kbinani.mcview.metainfo.xml
+      - install -Dm644 icons/hicolor/scalable/apps/io.github.kbinani.mcview.svg /app/share/icons/hicolor/scalable/apps/io.github.kbinani.mcview.svg
+
+      - install -Dm644 LICENSE /app/share/licenses/io.github.kbinani.mcview/LICENSE
+
+    sources: #WOW
+        # sources:
+    #   - type: git
+    #     url: https://github.com/chrisalexdev/mcview.git
+    #     branch: base #this branch is only a linux adaptation 
+    #####  "Tip : To ensure reproduciblity and avoid build failures, it is best to avoid using branch and always add a commit to a tag."
+    #     commit: 90b4d9fcbac8f9c45eb3ba7232960c896e773356
+    #   # Copy your local share/ folder (applications, metainfo, icons) into the build dir
+    #   - type: dir
+    #     path: share
+    # sources: #WOW
+    #   - type: git
+    #     url: https://github.com/kbinani/mcview.git
+    #     tag: 4.3.0-mac
+    #     commit: a4f74931bea661a41a4047e0d9be922a8bddd540
+    #     # disable-lfs: true #the je2be tests
+    #     x-checker-data:
+    #       type: git
+    #       tag-pattern: ^(\d+\.\d+\.\d+)(?:-mac)?$
+    #       # tag-pattern: ^v?(\d+\.\d+\.\d+)(?:-[a-zA-Z0-9._-]+)?$
+
+    #   - type: git #like it tries to pull from github when offline building
+    #     url: https://github.com/kbinani/libminecraft-file.git
+    #     commit: f16f85893553e16f373f96e9033fec1a807b505c
+    #     dest: libminecraft-file
+    
+      - type: git
+        url: https://github.com/kbinani/mcview.git
+        tag: 4.3.0-mac
+        commit: a4f74931bea661a41a4047e0d9be922a8bddd540
+        x-checker-data:
+          type: git
+          tag-pattern: ^v?(\d+\.\d+\.\d+)(?:-[a-zA-Z0-9._-]+)?$
+
+      - type: git
+        url: https://github.com/kbinani/libminecraft-file.git
+        commit: f16f85893553e16f373f96e9033fec1a807b505c
+        dest: _deps/libminecraft-file
+
+      - type: git
+        url: https://github.com/kbinani/defer.git
+        commit: b1fa5b1d3d5886c7d07487499febc8d77095d170
+        dest: _deps/defer
+
+      - type: git
+        url: https://github.com/kbinani/leveldb-stdfs.git
+        commit: 02db051ba84b6b71d7cc3eff4565870a989aec46
+        dest: _deps/leveldb
+
+      #other libs
+
+      - type: git
+        url: https://github.com/jarro2783/cxxopts.git
+        # tag: v3.3.1
+        # commit: 3bf268481da8208d171d8908e6491459de3651d7
+        commit: 44380e5a44706ab7347f400698c703eb2a196202
+        dest: _deps/cxxopts
+
+      - type: archive
+        url: https://github.com/nlohmann/json/releases/download/v3.12.0/include.zip
+        sha256: b8cb0ef2dd7f57f18933997c9934bb1fa962594f701cd5a8d3c2c80541559372
+        strip-components: 0
+        dest: _deps/nlohmann_json
+
+      - type: git
+        url: https://github.com/zlib-ng/minizip-ng.git
+        tag: 4.0.10
+        # commit: 7606d6e6c5de0b9de6a5ac7450d345d0b1a911be
+        commit: f3ed731e27a97e30dffe076ed5e0537daae5c1bd
+        dest: _deps/minizip
+
+      - type: git
+        url: https://github.com/estshorter/pbar.git
+        commit: 226b9ad291d72c6859456d5188f33c932e2e730b
+        dest: _deps/pbar
+
+      - type: git
+        url: https://github.com/Arzaghi/sparse.git
+        commit: c3b933bb70817a6e20fa5ef23c89c2afcb5c0963
+        dest: _deps/sparse
+
+      - type: git
+        url: https://github.com/ebiggers/libdeflate.git
+        tag: v1.25
+        commit: c8c56a20f8f621e6a966b716b31f1dedab6a41e3
+        # commit: 495fee110ebb48a5eb63b75fd67e42b2955871e2
+        dest: _deps/libdeflate
+
+      - type: git
+        url: https://github.com/lz4/lz4.git
+        tag: v1.10.0
+        commit: ebb370ca83af193212df4dcbadcc5d87bc0de2f0
+        dest: _deps/lz4
+
+      - type: git
+        url: https://github.com/doctest/doctest.git
+        tag: v2.4.12
+        commit: 1da23a3e8119ec5cce4f9388e91b065e20bf06f5
+        # commit: b7c21ec5ceeadb4951b00396fc1e4632dd3942c3
+        dest: _deps/doctest
+
+      - type: git
+        url: https://github.com/kbinani/icu-cpm.git
+        commit: 92972e019fbaaf4d1c1a89fbc4b40fbe5e21bdcd
+        dest: _deps/icu-cpm
+
+      - type: archive
+        url: https://github.com/unicode-org/icu/archive/refs/tags/release-78.1.zip
+        sha256: 1b628d8651e381b0efa1ec1dd951b9e65e2870642ae6c803c3db379b10c51845
+        dest: _deps/icu
+
+
+      - type: patch
+        path: linux-build.patch
+      - type: dir
+        path: share
+
+
+
+
+
+
+
+
+
+
+
+
+
+# (1)
+# modules: #no way i can just use commands lmao
+#   - name: mcview
+#     buildsystem: simple
+#     build-commands:
+
+#       # git clone -b base --recurse-submodules https://github.com/chrisalexdev/mcview
+#       # cd mcview
+#       # ln -s CMake cmake
+#       # cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+#       # cmake --build build -j$(nproc)
+
+#       # cd mcview/build/mcview_artefacts/Release/
+#       # ./mcview 
+
+#       - ln -s CMake cmake #omg bro
+#       - > #god
+#         cmake -S . -B build -G Ninja
+#         -DCMAKE_BUILD_TYPE=Release
+#         -DCPM_libminecraft-file_SOURCE=/run/build/mcview/libminecraft-file
+#       # - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+#       - cmake --build build -j${FLATPAK_BUILDER_N_JOBS}
+
+#       # Install main binary
+#       - install -Dm755 build/mcview_artefacts/Release/mcview /app/bin/mcview
+#       # Install Desktop Entry, AppStream MetaInfo, Icon, and License
+#       - install -Dm644 share/applications/io.github.kbinani.mcview.desktop /app/share/applications/io.github.kbinani.mcview.desktop
+#       - install -Dm644 share/metainfo/io.github.kbinani.mcview.metainfo.xml /app/share/metainfo/io.github.kbinani.mcview.metainfo.xml
+#       - install -Dm644 share/icons/hicolor/scalable/apps/io.github.kbinani.mcview.svg /app/share/icons/hicolor/scalable/apps/io.github.kbinani.mcview.svg
+#       - install -Dm644 LICENSE /app/share/licenses/io.github.kbinani.mcview/LICENSE
+#     # sources:
+#     #   - type: git
+#     #     url: https://github.com/chrisalexdev/mcview.git
+#     #     branch: base #this branch is only a linux adaptation 
+#     #####  "Tip : To ensure reproduciblity and avoid build failures, it is best to avoid using branch and always add a commit to a tag."
+#     #     commit: 90b4d9fcbac8f9c45eb3ba7232960c896e773356
+#     #   # Copy your local share/ folder (applications, metainfo, icons) into the build dir
+#     #   - type: dir
+#     #     path: share
+#     sources: #WOW
+#       - type: git
+#         url: https://github.com/kbinani/mcview.git
+#         tag: 4.3.0-mac
+#         commit: a4f74931bea661a41a4047e0d9be922a8bddd540
+#         # disable-lfs: true #the je2be tests
+#         x-checker-data:
+#           type: git
+#           tag-pattern: ^(\d+\.\d+\.\d+)(?:-mac)?$
+#           # tag-pattern: ^v?(\d+\.\d+\.\d+)(?:-[a-zA-Z0-9._-]+)?$
+
+#       - type: git #like it tries to pull from github when offline building
+#         url: https://github.com/kbinani/libminecraft-file.git
+#         commit: f16f85893553e16f373f96e9033fec1a807b505c
+#         dest: libminecraft-file
+
+#       - type: patch
+#         path: linux-build.patch
+
+#       - type: dir
+#         path: share
+
+
+
+
+
+
+
+
+
+# modules:
+#   - name: hello
+#     buildsystem: simple
+#     build-commands:
+#       - install -Dm755 hello.sh /app/bin/hello
+#     sources:
+#       - type: script
+#         dest-filename: hello.sh
+#         commands:
+#           - echo "Hello world, from a sandbox"
+
+# modules: #ok now the complex part gulp
+#   - name: video-player-app
+#     buildsystem: meson
+#     config-opts:
+#       - --buildtype=release
+#     cleanup:
+#       - /share/man
+#     sources:
+#       - type: archive
+#         url: https://example.com/release.tar.gz
+#         sha256: 216656c4495bb3ca02dc4ad9cf3da8e8f15c8f80e870eeac8eb1eedab4c3788b
+#     modules:
+#       - name: libmpv
+#         buildsystem: meson
+#         config-opts:
+#           - -Dlibmpv=true
+#         sources:
+#           - type: archive
+#             url: https://example.com/mpv.tar.gz
+#             sha256: 2ca92437affb62c2b559b4419ea4785c70d023590500e8a52e95ea3ab4554683
+#         modules:
+#           - "shared-modules/lua5.1/lua-5.1.5.json"
+
+#           - name: libv4l2
+#             buildsystem: meson
+#             sources:
+#               - type: archive
+#                 url: url: https://example.com/libv4l2.tar.gz
+#                 sha256: 0fa075ce59b6618847af6ea191b6155565ccaa44de0504581ddfed795a328a82
+
+
+# modules: #hmmmmm this looks better but no dont od that lol
+#   - name: mcview
+#     buildsystem: simple
+#     build-commands:
+#       - ln -s CMake cmake
+#       - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+#       - cmake --build build -j${FLATPAK_BUILDER_N_JOBS}
+#       - install -Dm755 build/mcview_artefacts/Release/mcview /app/bin/mcview
+#       - install -Dm644 share/applications/io.github.kbinani.mcview.desktop /app/share/applications/io.github.kbinani.mcview.desktop
+#       - install -Dm644 share/metainfo/io.github.kbinani.mcview.metainfo.xml /app/share/metainfo/io.github.kbinani.mcview.metainfo.xml
+#       - install -Dm644 share/icons/hicolor/scalable/apps/io.github.kbinani.mcview.svg /app/share/icons/hicolor/scalable/apps/io.github.kbinani.mcview.svg
+#       - install -Dm644 LICENSE /app/share/licenses/io.github.kbinani.mcview/LICENSE
+#     sources:
+#       - type: git
+#         url: https://github.com / chrisalexdev / mcview.git
+#         branch: linuxtest
+#         commit: <COMMIT_HASH>
+#         disable-submodules: true
+#       - type: git
+#         url: https://github.com / kbinani / colormap-shaders.git
+#         commit: <COMMIT_HASH>
+#         dest: ext/colormap-shaders
+#       - type: git
+#         url: https://github.com / kbinani / JUCE.git
+#         commit: <COMMIT_HASH>
+#         dest: ext/JUCE
+#       - type: git
+#         url: https://github.com / kbinani / je2be-core.git
+#         commit: <COMMIT_HASH>
+#         dest: ext/je2be-core
+#       - type: dir
+#         path: share
