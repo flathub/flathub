@@ -1,0 +1,139 @@
+id: io.github.hlalumiere.rustytsc
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+command: rustytsc
+finish-args:
+  - --socket=wayland
+  # The graphics card, and the cameras, USB devices and FIDO keys passed to the remote computer.
+  - --device=all
+  - --share=network
+  # Wayland, PipeWire and PulseAudio share memory through file descriptors.
+  - --socket=pulseaudio
+  # Remote sound played through PipeWire itself, which adds less delay than its
+  # PulseAudio service; without it the session falls back to PulseAudio.
+  - --filesystem=xdg-run/pipewire-0
+  - --socket=pcsc
+  - --socket=cups
+  # Drives you share with the remote computer.
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+  # Saved credentials and the directory's key (the Secret Service), and the
+  # notification area's icon.
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Notices: a paste of files copied on the remote shows how its copy is going.
+  - --talk-name=org.freedesktop.Notifications
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc/pcsc-lite
+  - "*.a"
+modules:
+  - name: cjson
+    buildsystem: cmake-ninja
+    license-files: [LICENSE]
+    config-opts:
+      - -DENABLE_CJSON_TEST=OFF
+      - -DENABLE_CJSON_UTILS=OFF
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -DBUILD_SHARED_LIBS=ON
+    sources:
+      - type: git
+        url: https://github.com/DaveGamble/cJSON.git
+        tag: v1.7.19
+        commit: c859b25da02955fef659d658b8f324b5cde87be3
+
+  - name: uriparser
+    buildsystem: cmake-ninja
+    license-files: [COPYING.BSD-3-Clause]
+    config-opts:
+      - -DURIPARSER_BUILD_DOCS=OFF
+      - -DURIPARSER_BUILD_TESTS=OFF
+      - -DURIPARSER_BUILD_TOOLS=OFF
+    sources:
+      - type: git
+        url: https://github.com/uriparser/uriparser.git
+        tag: uriparser-1.0.3
+        commit: fe754ef0d62c882747222c4455cb028b03dca33b
+
+  - name: pcsc-lite
+    buildsystem: meson
+    license-files: [COPYING]
+    config-opts:
+      - -Dlibsystemd=false
+      - -Dlibudev=false
+      - -Dlibusb=false
+      - -Dpolkit=false
+    cleanup:
+      - /sbin
+      - /lib/systemd
+    sources:
+      - type: git
+        url: https://github.com/LudovicRousseau/PCSC.git
+        tag: 2.5.5
+        commit: ef322f6dd1483e4596fc8fc994a06ade55e7fb8b
+
+  - name: libcbor
+    buildsystem: cmake-ninja
+    license-files: [LICENSE.md]
+    config-opts:
+      - -DWITH_EXAMPLES=OFF
+      - -DBUILD_SHARED_LIBS=ON
+    sources:
+      - type: git
+        url: https://github.com/PJK/libcbor.git
+        tag: v0.15.1
+        commit: c93dd003c7460b19cef70404e466b236927934c3
+
+  - name: libfido2
+    buildsystem: cmake-ninja
+    license-files: [LICENSE]
+    config-opts:
+      - -DBUILD_EXAMPLES=OFF
+      - -DBUILD_MANPAGES=OFF
+      - -DBUILD_TOOLS=OFF
+      - -DBUILD_TESTS=OFF
+      - -DBUILD_STATIC_LIBS=OFF
+    sources:
+      - type: git
+        url: https://github.com/Yubico/libfido2.git
+        tag: 1.17.0
+        commit: b974e7cf2ee7392134cc12c08b76a068cf250dd8
+
+  - name: fuse3
+    buildsystem: meson
+    license-files: [LICENSE, LGPL2.txt]
+    config-opts:
+      - -Dutils=false
+      - -Dexamples=false
+    sources:
+      - type: git
+        url: https://github.com/libfuse/libfuse.git
+        tag: fuse-3.18.3
+        commit: 3dbcfce64ba0dd529cec7b94305662e7901a991b
+
+  - name: rustytsc
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+      env:
+        CARGO_HOME: /run/build/rustytsc/cargo
+        CARGO_NET_OFFLINE: "true"
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+    build-commands:
+      - scripts/package.sh --out=/run/build/rustytsc/dist-flatpak
+      - cp -a /run/build/rustytsc/dist-flatpak/stage/usr/. /app/
+    sources:
+      - type: git
+        url: https://github.com/HLalumiere/rustytsc.git
+        tag: v1.8.2
+        commit: a28492f9f6e44e99a78b572577fe7c703334a216
+      - cargo-sources.json
