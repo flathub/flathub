@@ -1,0 +1,164 @@
+id: org.framescale.FrameScaleAI
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: framescale
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node24
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The default output is a sibling of the input.
+  - --filesystem=xdg-videos
+  - --talk-name=org.freedesktop.Notifications
+  # Face Fix downloads CodeFormer on first use.
+  - --share=network
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  - name: libvpl
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_EXAMPLES=OFF
+    sources:
+      - type: archive
+        url: https://github.com/intel/libvpl/archive/refs/tags/v2.16.0.tar.gz
+        sha256: d60931937426130ddad9f1975c010543f0da99e67edb1c6070656b7947f633b6
+
+  - name: x264
+    config-opts:
+      - --enable-shared
+      - --disable-cli
+    sources:
+      - type: archive
+        url: https://deb.debian.org/debian/pool/main/x/x264/x264_0.164.3108+git31e19f9.orig.tar.gz
+        sha256: 41606cb8e788a7f8c4514290646d4ba5c7bc68d9e1ccd1a73f446a90546913eb
+
+  - name: x265
+    buildsystem: simple
+    build-commands:
+      # Link the 10-bit encoder into the 8-bit library for HDR output.
+      - >-
+        cmake -S source -B high -G Ninja -DCMAKE_BUILD_TYPE=Release
+        -DHIGH_BIT_DEPTH=ON -DEXPORT_C_API=OFF -DENABLE_SHARED=OFF
+        -DENABLE_CLI=OFF -DENABLE_PIC=ON -DENABLE_HDR10_PLUS=OFF
+      - cmake --build high --parallel ${FLATPAK_BUILDER_N_JOBS}
+      - >-
+        cmake -S source -B main -G Ninja -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_INSTALL_PREFIX=/app -DLIB_INSTALL_DIR=lib
+        -DENABLE_CLI=OFF -DENABLE_HDR10_PLUS=OFF -DLINKED_10BIT=ON
+        -DEXTRA_LIB="$PWD/high/libx265.a"
+      - cmake --build main --parallel ${FLATPAK_BUILDER_N_JOBS}
+      - cmake --install main
+    sources:
+      - type: archive
+        url: https://download.videolan.org/videolan/x265/x265_4.2.tar.gz
+        sha256: 40b1ea0453e0309f0eba934e0ddf533f8f6295966679e8894e8f1c1c8d5e1210
+
+  - name: zimg
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/sekrit-twc/zimg/archive/refs/tags/release-3.0.6.tar.gz
+        sha256: be89390f13a5c9b2388ce0f44a5e89364a20c1c57ce46d382b1fcc3967057577
+
+  - name: vidstab
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -DUSE_OMP=OFF
+    sources:
+      - type: archive
+        url: https://github.com/georgmartius/vid.stab/archive/refs/tags/v1.1.1.tar.gz
+        sha256: 9001b6df73933555e56deac19a0f225aae152abbc0e97dc70034814a1943f3d4
+
+  # GNOME 51 provides dav1d, SVT-AV1 and the NVENC headers.
+  - name: ffmpeg
+    buildsystem: simple
+    build-commands:
+      - >-
+        ./configure --prefix=/app --extra-cflags=-I/app/include --extra-ldflags=-L/app/lib
+        --disable-doc --disable-ffplay
+        --enable-gpl --enable-version3 --enable-libx264 --enable-libx265
+        --enable-libsvtav1 --enable-libdav1d --enable-libvidstab --enable-libzimg
+        --enable-nvenc --enable-vaapi --enable-libvpl
+      - make -j${FLATPAK_BUILDER_N_JOBS} ffmpeg ffprobe
+      - install -Dm755 -t /app/bin ffmpeg ffprobe
+    sources:
+      - type: archive
+        url: https://github.com/FFmpeg/FFmpeg/archive/aa9f7a5289e6f597d472ac07999080a699975ce7.tar.gz
+        sha256: 1a0e8576391ed5aa46b8071355d331c86e3b1236ba4dc462d6e443612c09ce9a
+
+  - name: framescale
+    buildsystem: simple
+    build-options:
+      prepend-path: /run/build/framescale/pnpm-native:/usr/lib/sdk/node24/bin:/usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/framescale/cargo
+        CARGO_NET_OFFLINE: 'true'
+    run-tests: true
+    build-commands:
+      - pnpm install --offline --frozen-lockfile --trust-lockfile
+      - pnpm --filter @framescale/desktop typecheck
+      - pnpm --filter @framescale/desktop exec vite build
+
+      - cargo build --frozen --release -p xtask
+      - target/release/xtask gate /app/bin/ffmpeg
+      - target/release/xtask ncnn
+      - target/release/xtask models
+      - cargo build --frozen --release -p fs-worker
+      - install -Dm755 target/release/fs-worker /app/bin/fs-worker
+
+      # Tauri needs target-suffixed sidecars at build time only.
+      - |
+        set -eu
+        target=$(rustc -vV | sed -n 's/^host: //p')
+        for bin in ffmpeg ffprobe fs-worker; do
+          cp "/app/bin/$bin" "apps/desktop/src-tauri/binaries/$bin-$target"
+        done
+      - cargo build --frozen --release -p framescale --features tauri/custom-protocol
+      - install -Dm755 target/release/framescale /app/bin/framescale
+
+      # Tauri resolves resources relative to the product name, including the space.
+      - install -Dm644 THIRD_PARTY_NOTICES.md "/app/lib/FrameScale AI/THIRD_PARTY_NOTICES.md"
+      - cp -r apps/desktop/src-tauri/resources/models "/app/lib/FrameScale AI/"
+      - install -Dm644 LICENSE /app/share/licenses/$FLATPAK_ID/LICENSE
+      - install -Dm644 apps/desktop/src-tauri/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/$FLATPAK_ID.png
+      - install -Dm644 -t /app/share/applications $FLATPAK_ID.desktop
+      - install -Dm644 -t /app/share/metainfo $FLATPAK_ID.metainfo.xml
+    test-commands:
+      - python3 test-render.py
+    sources:
+      - type: git
+        url: https://github.com/seldin-puce/framescale.git
+        tag: v0.2.3
+        commit: 80158e75d86ee6264f907f904cbae3ef7a2d1bb4
+      - type: patch
+        path: bundled-models.patch
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.16.1.tgz
+        sha512: 44affff192dc5c65bc03693c6d039764304dd50bbddb33787589c6d5bce3d73a10d5f919ea337367502f5edb1f19599aefde4226dbe8685e5b2d77f897f14853
+        dest: pnpm-native
+      - cargo-sources.json
+      - pnpm-sources.json
+      - xtask-sources.json
+      - type: file
+        path: test-render.py
+      - type: file
+        path: org.framescale.FrameScaleAI.desktop
+      - type: file
+        path: org.framescale.FrameScaleAI.metainfo.xml
