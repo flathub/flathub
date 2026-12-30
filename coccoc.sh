@@ -1,15 +1,16 @@
 #!/bin/sh
 
-# Link host policies into the directories Coc Coc reads inside the sandbox.
+# Link policies from Flatpak extensions into the directories Coc Coc reads.
 policy_root=/etc/opt/coccoc/policies
+extension_policy_root=/app/coccoc/extensions/policies
 for policy_type in managed recommended enrollment; do
+  source_dir="$extension_policy_root/$policy_type"
+  [ -d "$source_dir" ] || continue
   policy_dir="$policy_root/$policy_type"
-  host_policy_dir="/run/host$policy_dir"
   mkdir -p -- "$policy_dir" || continue
 
-  if [ -d "$host_policy_dir" ]; then
-    find "$host_policy_dir" -type f -exec ln -sf -- '{}' "$policy_dir/" \;
-  fi
+  # Flatpak's merge-dirs exposes each file as a symlink.
+  find -L "$source_dir" -maxdepth 1 -type f -exec ln -sf -- '{}' "$policy_dir/" \;
 done
 
 # Keep Coc Coc on the bundled Widevine CDM. Zypak cannot load a copy from
