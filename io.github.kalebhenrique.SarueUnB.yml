@@ -1,0 +1,60 @@
+id: io.github.kalebhenrique.SarueUnB
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+command: sarue_unb
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --share=network
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/doc
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  - shared-modules/libappindicator/libappindicator-gtk3-12.10.json
+
+  - name: sarue-unb
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+      env:
+        CARGO_HOME: /run/build/sarue-unb/cargo
+        CARGO_NET_OFFLINE: 'true'
+        XDG_CACHE_HOME: /run/build/sarue-unb/flatpak-node/cache
+    build-commands:
+      - node flatpak-node/pnpm/bin/pnpm.cjs install --offline --frozen-lockfile --ignore-scripts
+      - node flatpak-node/pnpm/bin/pnpm.cjs run build
+      - TAURI_CONFIG="$(cat src-tauri/tauri.flathub.conf.json)" cargo build --manifest-path src-tauri/Cargo.toml --release --frozen
+      - install -Dm755 src-tauri/target/release/sarue_unb /app/bin/sarue_unb
+      - install -Dm644 src-tauri/linux/${FLATPAK_ID}.desktop -t /app/share/applications/
+      - install -Dm644 src-tauri/linux/${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/${FLATPAK_ID}.png
+      - install -Dm644 LICENSE /app/share/licenses/${FLATPAK_ID}/LICENSE
+    sources:
+      - type: git
+        url: https://github.com/kalebhenrique/sarue-unb.git
+        tag: v0.8.2
+        commit: be042173ceb29c676ed102d8f3cdd8e005012acf
+        x-checker-data:
+          is-main-source: true
+          type: git
+          tag-pattern: ^v([\d.]+)$
+      - type: archive
+        url: https://registry.npmjs.org/pnpm/-/pnpm-10.14.0.tgz
+        sha256: 297534e65d5842450539c1e8022c8831ab5e1fe2eb74664787a815519542d620
+        dest: flatpak-node/pnpm
+      - cargo-sources.json
+      - node-sources.json
