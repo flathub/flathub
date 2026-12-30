@@ -1,0 +1,84 @@
+app-id: io.github.precsion51.Grades
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm21
+command: grades
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+modules:
+  - name: wgpu-native
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/include/webgpu /app/lib
+      - find . -name 'webgpu.h' -exec cp {} /app/include/webgpu/ \;
+      - find . -name 'wgpu.h' -exec cp {} /app/include/webgpu/ \;
+      - find . -name 'libwgpu_native.so' -exec cp {} /app/lib/ \;
+    sources:
+      - type: archive
+        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+        sha256: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+        only-arches: [x86_64]
+      - type: archive
+        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-aarch64-release.zip
+        sha256: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
+        only-arches: [aarch64]
+
+  - name: blood
+    buildsystem: simple
+    build-options:
+      strip: false
+    build-commands:
+      - mkdir -p /app/blood
+      - find . -name blood -type f -exec cp -a {} /app/blood/ \;
+      - find . -name blood-dev -type f -exec cp -a {} /app/blood/ \;
+      - find . -name std-store -type d -exec cp -a {} /app/blood/ \;
+      - chmod -R u+w /app/blood
+    sources:
+      - type: archive
+        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+        strip-components: 0
+        sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+        only-arches: [x86_64]
+      - type: archive
+        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-arm64.tar.gz
+        strip-components: 0
+        sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+        only-arches: [aarch64]
+
+  - name: grades
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/llvm21/bin:/app/blood
+      prepend-ld-library-path: /usr/lib/sdk/llvm21/lib
+      env:
+        BLOOD_CC: /app/bin/wgpu-clang
+        BLOOD_PKG_CACHE: /tmp/blood-pkgs
+        BLOOD_CACHE_DIR: /tmp/blood-cache
+    build-commands:
+      - install -Dm755 "$(find . -maxdepth 3 -name wgpu-clang | head -1)" /app/bin/wgpu-clang
+      - >-
+        mkdir -p /tmp/blood-pkgs /tmp/blood-cache && tar xzf "$(find . -maxdepth 3 -name blood-pkg-cache.tar.gz | head -1)" -C /tmp/blood-pkgs && chmod -R go-w /tmp/blood-pkgs && chmod 755 /tmp/blood-pkgs /tmp/blood-cache; ROOT=$(pwd); D=$(dirname "$(find "$ROOT" -maxdepth 3 -name package.blood | head -1)"); cd "$D"; /app/blood/blood pkg fetch; /app/blood/blood build grades.main -o /app/bin/grades --release --offline
+      - install -Dm644 "$(find . -maxdepth 3 -name 'io.github.precsion51.Grades.desktop' | head -1)" /app/share/applications/io.github.precsion51.Grades.desktop
+      - install -Dm644 "$(find . -maxdepth 3 -name 'io.github.precsion51.Grades.metainfo.xml' | head -1)" /app/share/metainfo/io.github.precsion51.Grades.metainfo.xml
+      - install -Dm644 "$(find . -maxdepth 3 -name 'io.github.precsion51.Grades.svg' | head -1)" /app/share/icons/hicolor/scalable/apps/io.github.precsion51.Grades.svg
+    sources:
+      - type: git
+        url: https://github.com/precsion51/grades.git
+        tag: v1.0.0
+      - type: file
+        path: blood-pkg-cache.tar.gz
+      - type: file
+        path: wgpu-clang
+      - type: file
+        path: io.github.precsion51.Grades.desktop
+      - type: file
+        path: io.github.precsion51.Grades.metainfo.xml
+      - type: file
+        path: io.github.precsion51.Grades.svg
