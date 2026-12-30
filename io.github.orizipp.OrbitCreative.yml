@@ -1,0 +1,78 @@
+app-id: io.github.orizipp.OrbitCreative
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: orbit-creative
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=xdg-download
+  - --filesystem=xdg-documents
+
+modules:
+  - name: orbit-creative
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+    build-commands:
+      # Herramientas offline para compilar la web (Trunk + wasm-bindgen + Rust wasm)
+      - tar -xJf rust-std-1.100.1-wasm32-unknown-unknown.tar.xz
+      - tar -xzf trunk.tar.gz
+      - tar -xzf wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+      - chmod +x trunk
+      - install -d tools
+      - install -m755 wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen tools/wasm-bindgen
+      - mkdir -p rust-sysroot/lib/rustlib
+      - for d in /usr/lib/sdk/rust-stable/lib/rustlib/*/; do ln -sfn "$d" rust-sysroot/lib/rustlib/; done
+      - cp -a rust-std-1.100.1-wasm32-unknown-unknown/rust-std-wasm32-unknown-unknown/lib/rustlib/wasm32-unknown-unknown rust-sysroot/lib/rustlib/
+      # Frontend Leptos/Wasm con Trunk sin red
+      - cd web && CARGO_HOME="$PWD/../cargo" CARGO_NET_OFFLINE=true TRUNK_OFFLINE=true RUSTFLAGS="--sysroot=$PWD/../rust-sysroot" PATH="$PWD/../tools:$PATH" ../trunk build --release --offline --config Trunk.toml
+      # Servidor Axum y ventana nativa en Rust sin red (crates en cargo/vendor)
+      - CARGO_HOME="$PWD/cargo" CARGO_NET_OFFLINE=true cargo build --release --locked --offline -p server -p desktop
+      # Instalación en /app
+      - install -Dm755 target/release/server /app/bin/orbit-creative-server
+      - install -Dm755 target/release/desktop /app/bin/orbit-creative-desktop
+      - install -d /app/share/orbit-creative/dist
+      - cp -a dist/. /app/share/orbit-creative/dist/
+      - install -Dm644 packaging/io.github.orizipp.OrbitCreative.desktop /app/share/applications/io.github.orizipp.OrbitCreative.desktop
+      - install -Dm644 packaging/io.github.orizipp.OrbitCreative.metainfo.xml /app/share/metainfo/io.github.orizipp.OrbitCreative.metainfo.xml
+      - install -Dm644 packaging/io.github.orizipp.OrbitCreative.png /app/share/icons/hicolor/256x256/apps/io.github.orizipp.OrbitCreative.png
+      # Lanzador que adapta las rutas al sandbox de Flatpak
+      - |
+        cat > /app/bin/orbit-creative <<'EOF'
+        #!/bin/sh
+        set -eu
+
+        export ORBIT_DIST_DIR=/app/share/orbit-creative/dist
+        export ORBIT_DB_PATH="${ORBIT_DB_PATH:-${XDG_DATA_HOME:-${HOME}/.local/share}/orbit-creative/cortes.db}"
+
+        mkdir -p "$(dirname "$ORBIT_DB_PATH")"
+
+        if { [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } && [ -z "${WEBKIT_DISABLE_DMABUF_RENDERER:-}" ]; then
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1
+        fi
+
+        exec /app/bin/orbit-creative-desktop "$@"
+        EOF
+        chmod 755 /app/bin/orbit-creative
+    sources:
+      - type: archive
+        url: https://github.com/orizipp/OrbitCreative/archive/refs/tags/v0.1.0.tar.gz
+        sha256: 037e83c16a8cf7683d1c15bfbb347e59414808a631e304436b22138fe0029a25
+      - cargo-sources.json
+      - type: file
+        url: https://static.rust-lang.org/dist/rust-std-1.100.1-wasm32-unknown-unknown.tar.xz
+        sha256: 8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1
+        dest-filename: rust-std-1.100.1-wasm32-unknown-unknown.tar.xz
+      - type: file
+        url: https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-unknown-linux-gnu.tar.gz
+        sha256: 755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797
+        dest-filename: trunk.tar.gz
+      - type: file
+        url: https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+        sha256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+        dest-filename: wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
