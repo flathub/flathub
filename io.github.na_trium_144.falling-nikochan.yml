@@ -1,0 +1,89 @@
+id: io.github.na_trium_144.falling-nikochan
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: run.sh
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+finish-args:
+  - --share=ipc
+  - --device=dri
+  - --socket=x11
+  - --socket=pulseaudio
+  - --share=network
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
+build-options:
+  append-path: /usr/lib/sdk/node24/bin
+
+modules:
+  - name: falling-nikochan
+    buildsystem: simple
+    build-options:
+      append-path: /run/build/falling-nikochan/pnpm
+      env:
+        XDG_CACHE_HOME: /run/build/falling-nikochan/flatpak-node/cache
+        pnpm_config_pm_on_fail: ignore
+        FORM_URL: https://docs.google.com/forms/d/e/1FAIpQLSdF75LAqXrvfG3knJiFALYX62QRUFCs-yIMcqxXFjYnETs2cw/viewform
+        FORM_ID_FIELD: entry.471496794
+        BACKEND_PREFIX: https://nikochan.utcode.net
+        BACKEND_ALT_PREFIX: https://nikochan-v.utcode.net
+    build-commands:
+      - pnpm install --offline --frozen-lockfile --trust-lockfile
+      - pnpm run nbuild
+      - pnpm run --filter electron build-main
+      # build as appimage instead of --dir to generate desktop file.
+      - |
+        . ./flatpak-node/electron-builder-arch-args.sh
+        pnpm exec --filter electron electron-builder $ELECTRON_BUILDER_ARCH_ARGS --linux appimage
+      - ./electron/release/Falling\ Nikochan*.AppImage --appimage-extract
+      - install -Dm644 squashfs-root/$FLATPAK_ID.desktop $FLATPAK_DEST/share/applications/$FLATPAK_ID.desktop
+      - >
+        desktop-file-edit
+        --set-key=Exec --set-value="run.sh %U"
+        --set-key=Icon --set-value="$FLATPAK_ID"
+        $FLATPAK_DEST/share/applications/$FLATPAK_ID.desktop
+      # skip installing svg icon because Flatseal renders it wrong
+      # - install -Dm644 squashfs-root/usr/share/icons/hicolor/scalable/apps/nikochan.svg $FLATPAK_DEST/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg
+      - install -Dm644 frontend/out/assets/app-icon-512-transparent.png $FLATPAK_DEST/share/icons/hicolor/512x512/apps/$FLATPAK_ID.png
+      - install -Dm644 frontend/out/assets/app-icon-256-transparent.png $FLATPAK_DEST/share/icons/hicolor/256x256/apps/$FLATPAK_ID.png
+      - install -Dm644 electron/metainfo.xml $FLATPAK_DEST/share/metainfo/$FLATPAK_ID.metainfo.xml
+      - cp -a electron/release/linux*unpacked /app/main
+      - install -Dm755 -t $FLATPAK_DEST/bin/ ./run.sh
+      - >
+        install -Dm644 -t $FLATPAK_DEST/share/licenses/$FLATPAK_ID/falling-nikochan/
+        /app/main/LICENSE-assets
+        /app/main/LICENSE.electron.txt
+        /app/main/LICENSES.chromium.html
+        /app/main/oss-licenses/*
+    sources:
+      - type: git
+        url: https://github.com/na-trium-144/falling-nikochan
+        commit: 90a61b598d3d9768ec921cc8c8ca871830f4dddc
+        x-checker-data:
+          type: github
+          repo: na-trium-144/falling-nikochan
+      - generated-sources.json
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.18.0.tgz
+        sha256: 679df2eedf158f639db6d1f00e713d766d0d7afc6a931bc51497a625d1e1bdf7
+        dest: pnpm
+        only-arches: [x86_64]
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.18.0.tgz
+        sha256: 2e326930b9b670712df1c93849d725c85f6b897cdf9239ee724b587c50ddd5bc
+        dest: pnpm
+        only-arches: [arm64]
+      - type: file
+        url: https://github.com/electron-userland/electron-builder-binaries/releases/download/appimage%401.2.1/appimage-tools-runtime-20251108.tar.gz
+        sha256: 2e43e1f7ea58a38822d060f1f437f1201fae7d293ae3b45167a9eea41d440353
+        dest: flatpak-node/cache/electron-builder/appimage@1.2.1
+      - type: script
+        commands:
+          - |
+            for i in {0..9}; do
+              test -S $XDG_RUNTIME_DIR/discord-ipc-$i || ln -sf {app/com.discordapp.Discord,$XDG_RUNTIME_DIR}/discord-ipc-$i;
+            done
+          - zypak-wrapper /app/main/nikochan "$@"
+        dest-filename: run.sh
