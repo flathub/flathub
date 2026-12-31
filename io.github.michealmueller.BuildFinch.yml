@@ -1,0 +1,39 @@
+app-id: io.github.michealmueller.BuildFinch
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.dotnet10
+command: BuildFinch
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=x11
+  - --device=dri
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  - name: BuildFinch
+    buildsystem: simple
+    build-commands:
+      - |
+        . /usr/lib/sdk/dotnet10/enable.sh
+        dotnet publish src/BuildFinch -c Release --self-contained -o /app/lib/BuildFinch \
+          --source "$PWD/nuget" --source /usr/lib/sdk/dotnet10/nuget/packages -p:NuGetAudit=false
+      - |
+        config=/app/lib/BuildFinch/BuildFinch.runtimeconfig.json
+        jq '.runtimeOptions.configProperties["BuildFinch.PortableLinux"] = true' "$config" > runtime.json
+        cp runtime.json "$config"
+      - mkdir -p /app/bin
+      - ln -s ../lib/BuildFinch/BuildFinch /app/bin/BuildFinch
+      - install -Dm644 packaging/BuildFinch.desktop /app/share/applications/$FLATPAK_ID.desktop
+      - install -Dm644 packaging/BuildFinch.svg /app/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg
+      - |
+        install -Dm644 packaging/BuildFinch.metainfo.xml /app/share/metainfo/$FLATPAK_ID.metainfo.xml
+        sed -i 's/@VERSION@/3.10.13/g;s/@DATE@/2026-12-31/g' /app/share/metainfo/$FLATPAK_ID.metainfo.xml
+    sources:
+      - type: git
+        url: https://github.com/michealmueller/BuildFinch.git
+        tag: 3.10.13
+        commit: 1259fbfc266283d1ac9b28ba254fa30223aa12f4
+      - nuget-sources.json
