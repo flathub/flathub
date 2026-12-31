@@ -1,0 +1,63 @@
+app-id: br.com.lucasd.my-tv
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+command: my-tv
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --share=network
+  - --device=all
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+build-options:
+  append-path: /usr/lib/sdk/node24/bin
+  env:
+    NPM_CONFIG_LOGLEVEL: info
+modules:
+  - name: my-tv
+    buildsystem: simple
+    build-options:
+      env:
+        XDG_CACHE_HOME: /run/build/my-tv/flatpak-node/cache
+        npm_config_cache: /run/build/my-tv/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+    build-commands:
+      # Install npm dependencies
+      - npm install --offline
+      - npm install --offline --prefix angular
+      # Build the app
+      - npm run native:source
+      - npm run build
+      - npm run build:renderer
+      - |
+        . ../flatpak-node/electron-builder-arch-args.sh
+        npx electron-builder $ELECTRON_BUILDER_ARCH_ARGS --linux --dir
+      # Bundle app and dependencies
+      - cp -a dist/linux*unpacked /app/main
+      # Install app wrapper
+      - install -Dm755 -t /app/bin/ ../my-tv
+      # Install AppStream metadata
+      - install -Dm644 packaging/linux/br.com.lucasd.my-tv.metainfo.xml /app/share/metainfo/br.com.lucasd.my-tv.metainfo.xml
+      # Install desktop file and icon
+      - install -Dm644 packaging/linux/br.com.lucasd.my-tv.desktop /app/share/applications/br.com.lucasd.my-tv.desktop
+      - install -Dm644 build/icons/512x512.png /app/share/icons/hicolor/512x512/apps/br.com.lucasd.my-tv.png
+    subdir: main
+    sources:
+      - type: git
+        url: https://github.com/lluukinha/vapor.git
+        tag: v1.0.2
+        commit: 04c0851ad3d0e7466a0f5e3f6215def8193e0d12
+        dest: main
+      - generated-sources.json
+      # Wrapper to launch the app
+      - type: script
+        dest-filename: my-tv
+        commands:
+          - zypak-wrapper.sh /app/main/my-tv "$@"
