@@ -1,0 +1,72 @@
+app-id: io.github.mfat.Cassa
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+# Zig builds libghostty-vt for the gtkghostty terminal widget.
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.ziglang
+command: cassa
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Container web ports opened through an SSH forward listen on 127.0.0.1.
+  - --share=network
+  # docker, podman and ssh run on the host (cassa/hostspawn.py): the sandbox
+  # has neither the tools nor access to the daemon socket or SSH keys.
+  - --talk-name=org.freedesktop.Flatpak
+  # So a key file picked in Add host keeps its real path, which the host's
+  # ssh can open (a document-portal path would not work there).
+  - --filesystem=~/.ssh:ro
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/gtk-doc
+  - /share/man
+  - '*.la'
+  - '*.a'
+
+modules:
+  # libghostty-vt (Ghostty's terminal core) for the gtkghostty widget that
+  # Cassa's terminal tabs use, built offline from the release and its
+  # dependency tarballs (as SSH Pilot's and sshtune's manifests do).
+  - name: libghostty-vt
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/ziglang
+    build-commands:
+      # The Zig cache must start empty with Zig 0.17 (upstream).
+      - >-
+        ZIG_GLOBAL_CACHE_DIR=$PWD/zig-cache zig build --prefix /app
+        --system $PWD/deps -Doptimize=ReleaseFast -Dcpu=baseline -Dstrip=true
+      - >-
+        install -Dm644 deps/libghostty-vt-third-party.json
+        /app/share/licenses/$FLATPAK_ID/libghostty-vt/third-party.json
+    cleanup:
+      - /lib/cmake
+      - /lib/libghostty-vt.so
+    sources:
+      - type: archive
+        url: https://release.files.ghostty.org/libghostty-vt/1.0.0/libghostty-vt-1.0.0.tar.gz
+        sha256: 4a6ef758be721923e1969e7b81b443dcc92d8dd3fb5a39600c03a8817a753676
+      - type: archive
+        url: https://release.files.ghostty.org/libghostty-vt/1.0.0/libghostty-vt-1.0.0-deps.tar.gz
+        sha256: 4d5ea5e448e4c7ea8fb55ccbaa8668f2a97d44f438cee831e2b7ecd162d85c29
+        dest: deps
+
+  - name: cassa
+    buildsystem: meson
+    config-opts:
+      # Build the gtkghostty widget against the module above, and fail
+      # rather than silently drop it; that module already puts the library
+      # in /app/lib, so no private copy.
+      - -Dgtkghostty=enabled
+      - -Dbundle_libghostty_vt=false
+
+    sources:
+      - type: git
+        url: "https://github.com/mfat/cassa.git"
+        tag: v0.6.2
+        commit: 5687074510a17e6c675c3e04d11b66e005b50f4f
