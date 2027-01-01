@@ -1,0 +1,70 @@
+# The Flathub manifest of mdview (the sources point at the v0.4.2 release).
+# Local test build and the regeneration of the dependency sources: docs/flatpak.md.
+#
+#   flatpak run org.flatpak.Builder --user --force-clean --install-deps-from=flathub \
+#     --repo=/tmp/mdview-flatpak-repo build-dir flatpak/io.github.BigBroData.mdview.yml
+#
+#   flatpak-builder-lint manifest flatpak/io.github.BigBroData.mdview.yml
+#   flatpak-builder-lint appstream flatpak/mdview.metainfo.xml
+id: io.github.BigBroData.mdview
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+# The branch is chosen by the SDK's own metadata (its [Extension] declares version = 26.08);
+# a version suffix here would be read as part of the extension name and fail.
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: mdview
+finish-args:
+  # https:// images inside documents are the app's only network use.
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # A viewer and editor opens documents by path anywhere under the home folder,
+  # and reads its own themes from ~/.config/mdview.
+  - --filesystem=home
+modules:
+  - name: mdview
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node24/bin:/usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/mdview/cargo-home
+        CARGO_NET_OFFLINE: "true"
+    build-commands:
+      # The client: node_modules arrive as an archive (see the sources below), the static
+      # page goes into dist/.
+      - node src/server/build.js
+      # The Rust shell: crates come from the vendored sources above.
+      - |
+        mkdir -p .cargo && printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "cargo/vendor"\n' > .cargo/config.toml
+      - cargo build --release --offline --manifest-path src-tauri/Cargo.toml
+      # Install the pieces (the binary embeds dist/, the page is already inside it).
+      - install -Dm755 src-tauri/target/release/mdview /app/bin/mdview
+      - install -Dm644 flatpak/io.github.BigBroData.mdview.desktop /app/share/applications/io.github.BigBroData.mdview.desktop
+      - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.BigBroData.mdview.png
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/io.github.BigBroData.mdview.png
+      - install -Dm644 src-tauri/mime/mdview.xml /app/share/mime/packages/mdview.xml
+      - install -Dm644 flatpak/mdview.metainfo.xml /app/share/metainfo/io.github.BigBroData.mdview.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/io.github.BigBroData.mdview/LICENSE
+    sources:
+      - type: git
+        url: https://github.com/BigBroData/mdview.git
+        tag: v0.4.2
+        x-checker-data:
+          type: git
+          tag-pattern: "^v([\\d.]+)$"
+      # The Rust dependency catalog, generated from src-tauri/Cargo.lock; a manifest-relative
+      # path, so it sits next to this file.
+      - cargo-sources.json
+      # The npm packages, vendored as one tarball: `bun install --frozen-lockfile` plus the
+      # second-platform esbuild binary; regenerated and re-attached at every release
+      # (see docs/flatpak.md).
+      - type: archive
+        url: https://github.com/BigBroData/mdview/releases/download/v0.4.2/mdview-node-modules.tar.gz
+        sha256: ab2db584e8f90694a2134618f72945478d2438e113a08f089c046fd2e40c227d
+        strip-components: 0
+        dest: .
