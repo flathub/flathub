@@ -1,0 +1,86 @@
+# $schema: https://www.schemastore.org/flatpak-manifest.json
+
+id: org.polyfrost.OneClient
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: oneclient_app
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --device=input
+  - --device-if=all:!has-input-device
+  - --filesystem=xdg-download:ro # drap n drop
+  - --filesystem=xdg-run/discord-ipc-0 # discord rpc outside of flatpak
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create # discord rpc (flatpak)
+    # JVM hugepages support (-XX:+UseLargePages, -XX:+UseTransparentHugePages)
+  - --filesystem=/sys/kernel/mm/hugepages:ro
+  - --filesystem=/sys/kernel/mm/transparent_hugepage:ro
+
+modules:
+  # some old versions of mc require this
+  - modules/xrandr.yaml
+
+  # older versions of minecraft do not fully support wayland due to their outdated GLFW version.
+  # this **should** fix them.
+  - modules/glfw.yaml
+
+  # narrator
+  - modules/flite.yaml
+
+  - name: oneclient
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/oneclient/cargo
+        CARGO_NET_OFFLINE: "true"
+        RUSTC_WRAPPER: /app/bin/sccache
+        SCCACHE_DIR: /run/ccache/sccache/
+        SKIA_BINARIES_URL: "file:///run/build/oneclient/skia-binaries.tar.gz"
+
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo build --offline --release -p oneclient_app
+      - scripts/gen-metainfo.py
+      - install -D distribution/flatpak/org.polyfrost.OneClient.desktop -t /app/share/applications/
+      - install -Dm644 gen/$FLATPAK_ID.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 packages/oneclient_app/icons/512x512.png  /app/share/icons/hicolor/512x512/apps/$FLATPAK_ID.png
+      - install -Dm755 target/release/oneclient_app -t /app/bin
+
+    post-install:
+      - install -Dm755 prime-run /app/bin/prime-run
+      - mv /app/bin/oneclient_app /app/bin/oneclientexec
+      - install -Dm755 oneclient_app /app/bin/oneclient_app
+
+    sources:
+      - type: git
+        url: https://github.com/Polyfrost/OneLauncher.git
+        tag: oneclient-2.16.1
+        commit: e738553a48b8265617bc50c0a6744237df6ef7c6
+        x-checker-data:
+          type: github
+          repo: Polyfrost/OneLauncher
+
+      - cargo-sources.json
+
+      - type: file
+        url: https://github.com/marc2332/rust-skia/releases/download/0.104.0/skia-binaries-746613b43b596b9d2114-x86_64-unknown-linux-gnu-egl-ganesh-gl-jpegd-jpege-svg-textlayout-vulkan-wayland-webpd-webpe-x11.tar.gz
+        sha256: dc12448643e1a87e903a5a0bf142f772e78e4b783fe7aabc5e79fdb050f7c03c
+        dest-filename: skia-binaries.tar.gz
+        only-arches:
+          - x86_64
+
+      - type: file
+        url: https://github.com/marc2332/rust-skia/releases/download/0.104.0/skia-binaries-746613b43b596b9d2114-aarch64-unknown-linux-gnu-egl-ganesh-gl-jpegd-jpege-svg-textlayout-vulkan-wayland-webpd-webpe-x11.tar.gz
+        sha256: ad1409ccf4005df85d9dfa365fdbbeb63b0d35b039ff5d726755a886f91211ea
+        dest-filename: skia-binaries.tar.gz
+        only-arches:
+          - aarch64
