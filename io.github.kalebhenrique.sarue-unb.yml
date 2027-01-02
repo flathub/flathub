@@ -1,0 +1,80 @@
+id: io.github.kalebhenrique.sarue-unb
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: sarue_unb
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node24
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --share=network
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/doc
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  - shared-modules/libappindicator/libappindicator-gtk3-12.10.json
+
+  - name: sarue-unb
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node24/bin:/run/build/sarue-unb/flatpak-node/pnpm
+      env:
+        CARGO_HOME: /run/build/sarue-unb/cargo
+        CARGO_NET_OFFLINE: 'true'
+        XDG_CACHE_HOME: /run/build/sarue-unb/flatpak-node/cache
+        pnpm_config_pm_on_fail: 'ignore'
+    build-commands:
+      - chmod +x flatpak-node/pnpm/pnpm
+      - pnpm install --offline --frozen-lockfile --trust-lockfile --ignore-scripts
+      - node_modules/.bin/tauri build --config src-tauri/tauri.flathub.conf.json --no-bundle -- --frozen
+      - install -Dm755 src-tauri/target/release/sarue_unb /app/bin/sarue_unb
+      - install -Dm644 src-tauri/linux/${FLATPAK_ID}.desktop -t /app/share/applications/
+      - install -Dm644 src-tauri/linux/${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/${FLATPAK_ID}.png
+      - install -Dm644 LICENSE /app/share/licenses/${FLATPAK_ID}/LICENSE
+      - install -Dm644 flatpak-node/pnpm/LICENSE /app/share/licenses/${FLATPAK_ID}/pnpm-LICENSE
+    sources:
+      - type: git
+        url: https://github.com/kalebhenrique/sarue-unb.git
+        tag: v0.8.4
+        commit: 4a2f3d360aae65fb93a68252274358a898a25d4f
+        x-checker-data:
+          is-main-source: true
+          type: git
+          tag-pattern: ^v([\d.]+)$
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.31.0.tgz
+        sha256: 00ba7af7b68c4d5ad38960cfd746c41b543991542e1c3462a0fc83e0aefd926a
+        dest: flatpak-node/pnpm
+        only-arches:
+          - x86_64
+        x-checker-data:
+          type: json
+          url: https://registry.npmjs.org/@pnpm/exe.linux-x64/latest
+          version-query: .version
+          url-query: .dist.tarball
+      - type: archive
+        url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.31.0.tgz
+        sha256: 3e3801d54c2b399160a7c10ebdcaccc5d7ed2a4ccd97140b2546d1ed48285a73
+        dest: flatpak-node/pnpm
+        only-arches:
+          - aarch64
+        x-checker-data:
+          type: json
+          url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/latest
+          version-query: .version
+          url-query: .dist.tarball
+      - cargo-sources.json
+      - node-sources.json
