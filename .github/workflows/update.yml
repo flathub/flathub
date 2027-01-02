@@ -1,0 +1,46 @@
+name: Check for updates
+
+on:
+  schedule:
+    - cron: '0 5 * * 0'
+  workflow_dispatch: {}
+
+jobs:
+  flatpak-external-data-checker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    if: github.repository_owner == 'flathub'
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - uses: docker://ghcr.io/flathub-infra/flatpak-external-data-checker:latest@sha256:ea7b3bf6c05ff4536b5450a1ef451d157be544b95fb6abf56a32a80da4819526
+        with:
+          args: --update --edit-only io.github.tomaszbojanowski.Vumi.yml
+
+      - name: Set up Python environment
+        run: |
+          python3 -m venv /tmp/cargo-generator-venv
+          /tmp/cargo-generator-venv/bin/pip install aiohttp tomlkit pyyaml
+
+      - name: Generate cargo-sources.json
+        run: |
+          /tmp/cargo-generator-venv/bin/python .github/scripts/update-cargo-sources.py
+
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@271a8d0340265f705b14b6d32b9829c1cb33d45e
+        with:
+          branch-suffix: random
+          commit-message: Update application sources
+          title: Update application sources
+          body: |
+            Automated update of the application source and Rust dependencies.
+          delete-branch: true
+          sign-commits: true
+          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
