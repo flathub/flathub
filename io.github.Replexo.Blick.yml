@@ -1,0 +1,231 @@
+
+id: io.github.Replexo.Blick
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+command: blick
+
+finish-args:
+  # Graphics
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+
+  # Play videos, with media controls
+  - --socket=pulseaudio
+  - --own-name=org.mpris.MediaPlayer2.blick
+
+  # Map tiles, photo servers and Dropbox
+  - --share=network
+
+  # Browse through photos
+  - --filesystem=host
+
+  # Enable access to GVfs
+  - --talk-name=org.gtk.vfs.*
+  - --filesystem=xdg-run/gvfs
+  - --filesystem=xdg-run/gvfsd
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /man
+  - /share/doc
+  - /share/gtk-doc
+  - /share/man
+  - /share/pkgconfig
+  - '*.la'
+  - '*.a'
+
+modules:
+  - name: geocode-glib
+    buildsystem: meson
+    config-opts:
+      - -Denable-installed-tests=false
+      - -Denable-introspection=false
+      - -Denable-gtk-doc=false
+      - -Dsoup2=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/geocode-glib/3.26/geocode-glib-3.26.4.tar.xz
+        sha256: 2d9a6826d158470449a173871221596da0f83ebdcff98b90c7049089056a37aa
+        x-checker-data:
+          type: gnome
+          name: geocode-glib
+
+  - name: gweather-locations
+    buildsystem: meson
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/gweather-locations/2026/gweather-locations-2026.2.tar.xz
+        sha256: e7570a3661e0a752a06387b2032585cf588fc56770b1f9f39f1a55d17b2835fe
+        x-checker-data:
+          type: gnome
+          name: gweather-locations
+
+  - name: libgweather
+    buildsystem: meson
+    config-opts:
+      - -Denable_vala=false
+      - -Dgtk_doc=false
+      - -Dintrospection=false
+      - -Dtests=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/libgweather/4.6/libgweather-4.6.0.tar.xz
+        sha256: 7f5d0e8c9685ef2ff46c2f3a57cae48d7bf3540b2d83921f889ef28e6a876788
+        x-checker-data:
+          type: gnome
+          name: libgweather
+          version-scheme: odd-minor-is-unstable
+          versions:
+            <: '40.alpha'
+
+  # Map of where photos were taken
+  - name: libshumate
+    buildsystem: meson
+    config-opts:
+      - -Dgir=false
+      - -Dvapi=false
+      - -Dgtk_doc=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/libshumate/1.7/libshumate-1.7.1.tar.xz
+        sha256: 5316878f7d6a2124d8d53bdd3a34b3656f1c2337b2082aa59ed667969c0bd8f4
+        x-checker-data:
+          type: gnome
+          name: libshumate
+    modules:
+      # Reads vector map tiles, only the C library is needed
+      - name: protobuf-c
+        config-opts:
+          - --disable-protoc
+          - --disable-static
+        sources:
+          - type: archive
+            url: https://github.com/protobuf-c/protobuf-c/releases/download/v1.5.2/protobuf-c-1.5.2.tar.gz
+            sha256: e2c86271873a79c92b58fef7ebf8de1aa0df4738347a8bd5d4e65a80a16d0d24
+
+  # PDF files, loaded through the GLib API when one is opened
+  - name: poppler
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      # Other APIs and the command line tools
+      - -DENABLE_CPP=OFF
+      - -DENABLE_QT5=OFF
+      - -DENABLE_QT6=OFF
+      - -DENABLE_UTILS=OFF
+      - -DENABLE_GOBJECT_INTROSPECTION=OFF
+      # Signatures and remote files
+      - -DENABLE_GPGME=OFF
+      - -DENABLE_NSS3=OFF
+      - -DENABLE_LIBCURL=OFF
+      # Only speeds up the Splash backend, the GLib API draws with Cairo
+      - -DENABLE_BOOST=OFF
+      - -DBUILD_GTK_TESTS=OFF
+      - -DBUILD_MANUAL_TESTS=OFF
+    sources:
+      - type: archive
+        url: https://poppler.freedesktop.org/poppler-26.12.0.tar.xz
+        sha256: 1c15f3b4ce790e30bc3c4d32d98efb068a4d48701820ea377d257ced083be024
+
+  # RAW photos
+  - name: libraw
+    config-opts:
+      - --disable-examples
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
+        sha256: 789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4
+
+  # Text recognition
+  - name: tesseract
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DINSTALL_CONFIGS=OFF
+      # Debug window
+      - -DGRAPHICS_DISABLED=ON
+      # Blick hands over pixels and plain language files
+      - -DDISABLE_ARCHIVE=ON
+      - -DDISABLE_CURL=ON
+    cleanup:
+      - /bin
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.3.tar.gz
+        sha256: 9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884
+    modules:
+      - name: leptonica
+        buildsystem: cmake-ninja
+        builddir: true
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          - -DBUILD_SHARED_LIBS=ON
+        sources:
+          - type: archive
+            url: https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+            sha256: c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
+
+  # Languages for text recognition
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t ${FLATPAK_DEST}/share/tessdata *.traineddata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/deu.traineddata
+        sha256: 19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/fra.traineddata
+        sha256: ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/pol.traineddata
+        sha256: c4476cdbc0e33d898d32345122b7be1cbf85ace15f920f06c7714756e1ef79b2
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/por.traineddata
+        sha256: c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/rus.traineddata
+        sha256: e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/spa.traineddata
+        sha256: 6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/tur.traineddata
+        sha256: 7393381111e1152420fc4092cb44eef4237580d21b92bf30d7d221aad192c6b7
+
+  - name: blick
+    buildsystem: meson
+    sources:
+      # Blick source pinned to v1.6
+      - type: git
+        url: https://github.com/Replexo/Blick.git
+        tag: v1.6
+        commit: 74b6035a59a18c1cdc97fc0d67126d3c83e77eba
+
+      # Generated Cargo dependencies
+      - generated-sources-blick.json
+
+      # Copy generated Cargo configuration
+      - type: shell
+        commands:
+          - mkdir -p .cargo
+          - cp cargo/config .cargo/config.toml
