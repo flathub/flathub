@@ -1,0 +1,58 @@
+# VoiceDeck Flatpak manifest. Builds the application from the source tag and
+# vendored Cargo/npm dependency sources (cargo-sources.json, node-sources.json)
+# for offline builds as required by Flathub.
+app-id: dev.voicedeck.VoiceDeck
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node24
+command: voicedeck
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.Notifications
+  - --filesystem=xdg-config/autostart:create
+
+modules:
+  - name: voicedeck
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node24/bin
+      env:
+        CARGO_HOME: /run/build/voicedeck/cargo
+        CARGO_NET_OFFLINE: 'true'
+        XDG_CACHE_HOME: /run/build/voicedeck/flatpak-node/cache
+        npm_config_cache: /run/build/voicedeck/flatpak-node/npm-cache
+        CMAKE_ARGS: >-
+          -DGGML_NATIVE=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF
+          -DGGML_BMI2=OFF -DGGML_AVX512=OFF
+    build-commands:
+      - npm ci --offline --no-audit --no-fund
+      - npm run build
+      - cargo build --release --offline --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - install -Dm755 src-tauri/target/release/voicedeck /app/bin/voicedeck
+      - install -Dm644 LICENSE /app/share/licenses/dev.voicedeck.VoiceDeck/LICENSE
+      - install -Dm644 THIRD_PARTY.md /app/share/licenses/dev.voicedeck.VoiceDeck/THIRD_PARTY.md
+      - install -Dm644 dev.voicedeck.VoiceDeck.desktop /app/share/applications/dev.voicedeck.VoiceDeck.desktop
+      - install -Dm644 dev.voicedeck.VoiceDeck.metainfo.xml /app/share/metainfo/dev.voicedeck.VoiceDeck.metainfo.xml
+      - install -Dm644 dev.voicedeck.VoiceDeck.png /app/share/icons/hicolor/512x512/apps/dev.voicedeck.VoiceDeck.png
+    sources:
+      - type: archive
+        url: https://github.com/GooDAnDReaDY/VoiceDeck/archive/refs/tags/v0.2.13.tar.gz
+        sha256: cf10f71270eef682e28c115fec3071fc7bf8365a603e4c293ffc69a210f2cff1
+        strip-components: 1
+      - cargo-sources.json
+      - node-sources.json
+      - type: file
+        path: dev.voicedeck.VoiceDeck.desktop
+      - type: file
+        path: dev.voicedeck.VoiceDeck.metainfo.xml
+      - type: file
+        path: dev.voicedeck.VoiceDeck.png
