@@ -1,0 +1,73 @@
+# Flathub Flatpak Manifest for VOQ (Voice Over Quantum)
+# Build locally:
+#   flatpak-builder --user --install --force-clean build-dir packaging/linux/io.github.v33r1e.voq.yml
+id: io.github.v33r1e.voq
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.golang
+command: voq
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+
+modules:
+  - name: voq
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/golang/bin
+      env:
+        CGO_ENABLED: "1"
+        GOPROXY: "off"
+        GOWORK: "off"
+        GOFLAGS: "-mod=vendor -buildvcs=false"
+    build-commands:
+      - cp -f music/ringtone.mp3 go/pkg/gui/web/sounds/ringtone.mp3
+      - sed -i 's/webkit2gtk-4\.0/webkit2gtk-4.1/g' go/vendor/github.com/webview/webview_go/webview.go
+      - mkdir -p /app/bin /app/libexec /app/share/applications /app/share/metainfo /app/share/icons/hicolor/512x512/apps /app/share/licenses/io.github.v33r1e.voq
+      - |
+        cd go && go build -trimpath \
+          -ldflags="-s -w -X nostr_bbs/pkg/models.BuildChannel=prod -X nostr_bbs/pkg/models.SelfUpdaterEnabled=false" \
+          -o /app/libexec/voq ./cmd/nostr_golded
+      - |
+        cat <<'EOF' > /app/bin/voq
+        #!/bin/sh
+        export NOSTR_BBS_DATA_DIR="${NOSTR_BBS_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/voq}"
+        mkdir -p "${NOSTR_BBS_DATA_DIR}"
+        if [ "$#" -eq 0 ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; }; then
+          exec /app/libexec/voq --gui
+        fi
+        exec /app/libexec/voq "$@"
+        EOF
+        chmod 755 /app/bin/voq
+      - install -Dm644 assets/icons/voq.png /app/share/icons/hicolor/512x512/apps/io.github.v33r1e.voq.png
+      - install -Dm644 io.github.v33r1e.voq.metainfo.xml /app/share/metainfo/io.github.v33r1e.voq.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/io.github.v33r1e.voq/LICENSE
+      - |
+        cat <<'EOF' > /app/share/applications/io.github.v33r1e.voq.desktop
+        [Desktop Entry]
+        Version=1.0
+        Type=Application
+        Name=VOQ
+        GenericName=Post-Quantum Nostr Messenger & BBS
+        Comment=PQC Nostr/Tor messenger: Opus/Codec2 voice, Matrix-style ASCII video & BBS
+        Exec=voq --gui
+        Icon=io.github.v33r1e.voq
+        Terminal=false
+        Categories=Network;InstantMessaging;Chat;
+        StartupWMClass=voq
+        EOF
+    sources:
+      - type: git
+        url: https://github.com/v33r1e/voq.git
+        tag: v1.0.90
+        commit: d222f7b121efed9cf5bc1dd051ee8cef28c17554
+      - type: file
+        path: io.github.v33r1e.voq.metainfo.xml
+      - go-modules.json
