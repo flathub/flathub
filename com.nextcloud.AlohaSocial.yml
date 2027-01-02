@@ -1,0 +1,97 @@
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Aloha Social Desktop — Flathub manifest.
+# Source pinned to a specific upstream commit for reproducible builds.
+
+id: com.nextcloud.AlohaSocial
+runtime: org.kde.Platform
+runtime-version: '6.12'
+sdk: org.kde.Sdk
+command: alohasocial
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  # The password store, notifications, the tray and the media keys. Files,
+  # links, the shortcut and "open at login" go through portals and need
+  # nothing here.
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.mpris.MediaPlayer2.alohasocial
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+  - '*.a'
+  - '*.la'
+
+modules:
+  # libmpv without its GPL parts; FFmpeg and OpenSSL come from the runtime.
+  - name: libass
+    config-opts:
+      - --disable-static
+    # flatpak-builder 1.4.2 does not automatically install module licenses.
+    post-install:
+      - install -Dm0644 COPYING "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libass/COPYING"
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.gz
+        sha256: caab4b993dd7be6187c55623b789ed75dddefea6e65938af134637c732fe094a
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Ddemos=false
+    # Meson uses _flatpak_build; the pinned sources are one directory above.
+    # These submodules contribute generated OpenGL code, headers or compiled code.
+    post-install:
+      - install -Dm0644 ../LICENSE "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libplacebo/LICENSE"
+      - install -Dm0644 ../3rdparty/glad/LICENSE "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libplacebo/glad/LICENSE"
+      - install -Dm0644 ../3rdparty/fast_float/LICENSE-APACHE ../3rdparty/fast_float/LICENSE-BOOST ../3rdparty/fast_float/LICENSE-MIT -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libplacebo/fast_float"
+      - install -Dm0644 ../3rdparty/Vulkan-Headers/LICENSE.md "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libplacebo/Vulkan-Headers/LICENSE.md"
+      - install -Dm0644 ../3rdparty/Vulkan-Headers/LICENSES/Apache-2.0.txt ../3rdparty/Vulkan-Headers/LICENSES/MIT.txt -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libplacebo/Vulkan-Headers/LICENSES"
+    sources:
+      - type: git
+        url: https://github.com/haasn/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Dgpl=false
+      - -Dcplayer=false
+      - -Dlibmpv=true
+      - -Dlua=disabled
+      - -Dbuild-date=false
+      - -Dalsa=disabled
+      - -Dmanpage-build=disabled
+    post-install:
+      - install -Dm0644 ../Copyright ../LICENSE.GPL ../LICENSE.LGPL -t "$FLATPAK_DEST/share/licenses/$FLATPAK_ID/libmpv"
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
+        sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+
+  - name: alohasocial
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - -DALOHA_BUILD_TESTS=OFF
+      # The Flatpak is updated by its store.
+      - -DALOHA_UPDATE_CHECK=OFF
+    sources:
+      - type: git
+        url: https://github.com/AlohaSocial/Desktop.git
+        commit: b34279180ae5170a34ca4064c3e3fa491367a7de
