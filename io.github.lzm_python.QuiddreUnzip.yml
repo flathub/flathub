@@ -1,0 +1,83 @@
+# Flathub manifest — io.github.lzm_python.QuiddreUnzip
+#
+# 构建方式（本机验证用）：
+#   python3 packaging/flatpak/gen-nuget-sources.py     # 离线 NuGet 依赖清单 + nupkg
+#   flatpak-builder --user --install-deps-from=flathub --force-clean build-dir \
+#       packaging/flatpak/io.github.lzm_python.QuiddreUnzip.yml
+#
+# 说明：
+# - .NET 部分用 org.freedesktop.Sdk.Extension.dotnet8 里的 SDK 编译，发布为
+#   self-contained（运行时不自带 .NET 依赖，装到任何机器都能跑）。
+# - NuGet 在沙箱里没有网络，依赖全部以 nuget-sources.json 本地清单提供，
+#   由 gen-nuget-sources.py 从本机 ~/.nuget/packages 的 nupkg 生成并算 sha256。
+# - 7-Zip 内核用官方 26.07 的 linux-x64 包，校验 sha256 后装到 /app/bin/7zz，
+#   程序启动时会先找自己目录、再找 /app/bin，命中即可用。
+
+app-id: io.github.lzm_python.QuiddreUnzip
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.dotnet8
+command: quiddre-unzip
+
+finish-args:
+  # 窗口与输入
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # 压缩包在哪儿都得能打开，解压目标也得能写
+  - --filesystem=home
+  - --filesystem=/run/media
+  - --filesystem=/media
+  # 拖放需要读文件选择器给出的路径
+  - --filesystem=xdg-download
+  - --filesystem=xdg-desktop
+  - --filesystem=xdg-documents
+
+build-options:
+  append-path: /usr/lib/sdk/dotnet8/bin
+  env:
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+    DOTNET_NOLOGO: '1'
+    NUGET_PACKAGES: /run/build/quiddre-unzip/nuget-packages
+    DOTNET_CLI_HOME: /run/build/quiddre-unzip
+
+modules:
+  - name: 7zip
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 7zz /app/bin/7zz
+    sources:
+      - type: archive
+        url: https://github.com/ip7z/7zip/releases/download/26.07/7z2607-linux-x64.tar.xz
+        sha256: 727abe35ce156da6eb45c369467e2d10ca22939b647fe5c011745d9556a55615
+        dest-filename: 7z2607-linux-x64.tar.xz
+
+  - name: quiddre-unzip
+    buildsystem: simple
+    build-commands:
+      - >
+        dotnet publish src/App.Avalonia/Quiddre.Unzip.Ui.csproj
+        --configuration Release
+        --runtime linux-x64
+        --self-contained true
+        --source nuget-sources
+        --source /usr/lib/sdk/dotnet8/nuget/packages
+        --output /app/lib/quiddre-unzip
+        --nologo -v minimal
+      - install -Dm755 packaging/flatpak/quiddre-unzip.sh /app/bin/quiddre-unzip
+      - install -Dm644 packaging/linux/io.github.lzm_python.QuiddreUnzip.desktop
+        /app/share/applications/io.github.lzm_python.QuiddreUnzip.desktop
+      - install -Dm644 packaging/linux/io.github.lzm_python.QuiddreUnzip.png
+        /app/share/icons/hicolor/512x512/apps/io.github.lzm_python.QuiddreUnzip.png
+      - install -Dm644 packaging/linux/io.github.lzm_python.QuiddreUnzip.metainfo.xml
+        /app/share/metainfo/io.github.lzm_python.QuiddreUnzip.metainfo.xml
+    sources:
+      - type: git
+        url: https://github.com/lzm-Python/quiddre-unzip.git
+        commit: abc1f555802b5dae9c6248a3698c711c853f8877
+        tag: v1.8.0
+      - nuget-sources.json
